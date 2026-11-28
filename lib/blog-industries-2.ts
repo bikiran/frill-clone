@@ -8,6 +8,225 @@ const CORAL = '#ff6a4d', BLUE = '#2b59ff', PURPLE = '#7c5cff', GREEN = '#00c48c'
 
 export const INDUSTRY_POSTS_2: BlogPost[] = [
   {
+    slug: 'ndis-disability-support-providers',
+    cover: '/blog/ndis-disability-support-providers/cover.jpg',
+    title: 'NDIS and disability support providers: every call answered, everyone kept in the loop',
+    excerpt: 'A participant’s mum rings while the office is on another call, a support coordinator emails about capacity, and a worker texts that they’re running late. How support providers run their calls, messages, meet-and-greets and follow-ups in one place with Colvy, and what stays in your care software.',
+    seoDescription: 'How NDIS and disability support providers use Colvy: one number and one inbox for participants, families and coordinators, plus bookings with reminders.',
+    category: 'Industry guides', accent: TEAL, icon: 'users',
+    date: '2026-11-29T10:00:00+11:00', dateLabel: 'Nov 29, 2026', readTime: '9 min read', author: 'The Colvy Team',
+    takeaways: [
+      'Give the whole office one number and one inbox, so a call or text from a participant, a family member or a coordinator reaches whoever is free.',
+      'Catch the calls you can’t take: ring the team together, text back a missed caller, and let an AI receptionist take a message after hours.',
+      'Record who’s who with tags and your own fields (preferred contact method, support coordinator, plan manager’s email), and put follow-ups on a task with a reminder.',
+      'Book meet-and-greets and regular appointments online, with reminders people can answer by replying C or R.',
+      'Colvy is the front door and the conversations. Rosters, progress notes, incident records and NDIS claims stay in your care management software.',
+    ],
+    content: `It’s 9:10 on a Monday at a made-up provider, Harbour Support Co. Two people run the office and fourteen support workers are out on shifts. A participant’s mum rings to move Thursday’s visit and gets voicemail, because both office phones are busy. A support coordinator emailed on Friday asking whether there’s capacity for a new participant, and the email is sitting in one person’s inbox. A worker has texted the owner’s personal mobile to say she’s running twenty minutes late. And someone filled in the website form on Saturday night and has heard nothing since.
+
+Nobody did anything wrong. The messages just arrived in five different places, and each place belongs to one person.
+
+This guide shows how a support provider runs that side of the business in Colvy: the calls, the messages, the first meetings and the follow-ups.
+
+## What Colvy is (and isn’t) for a support provider
+
+Colvy handles the front door and the conversations: your business phone number, texts, email, website chat and social messages in one shared inbox, online booking with reminders, forms, tasks, and quotes and invoices.
+
+It isn’t care management software. It doesn’t build rosters or timesheets, hold progress notes or support plans, keep an incident register, or make NDIS claims. Keep those in the system you use for care. Use Colvy so that everyone who contacts you gets an answer, and keep health and support details out of texts and chat.
+
+## 1. One number the whole team answers
+
+A family member who can’t get through will usually try once more and then worry. With a [Colvy business number](/business-phone-number-australia), or [your current number moved across](/phones/numbers-porting), a call can:
+
+- **[Ring everyone who’s free at once](/phones/simultaneous-ring)**, on the computer or in the [mobile app](/phones/mobile-app), or [one person after another](/phones/cascade-ring) in your order.
+- **Get a text back if nobody could answer.** [Missed-call text back](/phones/missed-call-text-back) texts the caller once, and their reply lands in the inbox.
+- **Reach an [AI receptionist](/phones/ai-receptionist)** when nobody picks up, or only after hours. It answers the common questions, takes a message and passes it to the team.
+
+\`\`\`chat
+title: Harbour Support Co. · SMS
+you: Sorry we missed your call. The office is on another line. Reply here with what you need and we’ll come back to you this morning.
+them: Hi, it’s Denise, Liam’s mum. Can Thursday’s visit move to the afternoon?
+event: Assigned to Priya
+\`\`\`
+
+> [!WARNING] Not for emergencies
+> Say so in your greeting and your after-hours message: in an emergency, call 000. An AI receptionist takes messages. It shouldn’t be the only way to reach you about someone’s safety.
+
+On the Inbox and Everything plans, calls can be recorded, transcribed and summarised in the conversation, so whoever rings back knows what was asked. Tell callers you record.
+
+## 2. One inbox, instead of five
+
+Texts, emails, website chat and Facebook and Instagram messages arrive in [one shared inbox](/product/inbox). Each conversation can be assigned to a person, and everyone can see whether it has been answered.
+
+Three things matter most in a care office:
+
+- **Internal notes.** Write a note on the conversation that only your team sees, or leave a voice note. Mention a colleague with @ and they’re notified.
+- **Tasks with reminders.** “Call Denise back after 2pm” becomes a [task](/product/tasks) with a due time and an owner, on the conversation it came from.
+- **The whole history.** The call on Monday, the text on Tuesday and the email on Friday sit in one thread for that person, whoever answers next.
+
+![A person holding a phone beside a laptop](/blog/ndis-disability-support-providers/inbox.jpg "One thread per person: the call, the text and the email together.")
+
+For the coordinator’s email about capacity, that means someone is assigned, a task is set, and the reply goes from the shared mailbox rather than one person’s.
+
+## 3. Know who’s who
+
+One participant often comes with several people: a parent or nominee, a support coordinator, a plan manager. In Colvy each is a contact, and you organise them with:
+
+- **Tags** such as Participant, Family, Support coordinator, Plan manager and Referrer.
+- **Your own fields** on the contact: text, number, date, a tick box or a dropdown. Useful ones are *Preferred contact method*, *Best time to call*, *Support coordinator*, *Plan manager’s email* and *Plan review date*.
+- **Notes on the contact**, for things everyone should know before they ring: “Text first, calls are stressful” or “Speak to Denise about scheduling”.
+
+Contacts aren’t linked to each other as a family or a care team, so the fields and notes carry that for now. Record what you need to communicate well, and leave clinical and support detail in your care system.
+
+> [!TIP] Write how they like to be contacted
+> A dropdown field for *Preferred contact method* (Text, Call, Email) takes a minute to add, and saves every new team member from guessing.
+
+## 4. Meet-and-greets and regular appointments
+
+A first meeting is easier to arrange when the family can pick a time themselves. On your [booking page](/product/booking) you set up each kind of appointment:
+
+- **What it is and how long it takes**, such as *Meet and greet (45 min)* or *Plan review catch-up (30 min)*.
+- **Where it happens:** at your office, at the person’s address, by phone or by video.
+- **Who offers it**, so people can choose a familiar face or take the first available.
+
+![People talking around a table with a notebook and coffee](/blog/ndis-disability-support-providers/meeting.jpg "A first meeting is easier when the family picks the time.")
+
+Reminders go out by themselves: a text and an email the day before, asking the person to reply **C** to confirm or **R** to reschedule, and a short text two hours before. Their reply lands in the same conversation.
+
+For a standing appointment, open the confirmed booking and repeat it every 1, 2, 3, 4, 6, 8 or 12 weeks, for up to 26 visits. Colvy checks which dates are free, skips any that clash, and sends one message with every date.
+
+## 5. Forms for enquiries, not for records
+
+A [Colvy form](/channels/forms) on your website can ask what you need for a first conversation: who the support is for, the suburb, the kind of help and the best way to make contact. Forms support choices, dates and questions that only appear when they’re relevant.
+
+Keep forms to enquiry details. Collect identity documents, NDIS plans and health information through your care system, not through a form upload or a text message.
+
+## 6. Messages in the person’s own language
+
+When a message arrives in another language, the Translate button in the inbox shows it in English for the team. You can write your reply in English and have it translated into the customer’s language before you send it. Have a person check anything important.
+
+## 7. After hours, and keeping answers consistent
+
+With [automations](/product/automation) you can send a different reply when the office is closed, tag and assign messages that mention a keyword such as “cancel” or “invoice”, and create a task when a message has gone unanswered. Keep automatic replies short and clear about when a person will answer.
+
+## Getting started
+
+1. Connect your number, your shared email address and your website chat.
+2. Add your tags and the three or four fields you’ll actually use.
+3. Turn on missed-call text back, and set the after-hours message with the 000 line in it.
+4. Add *Meet and greet* to your booking page and put the link on your website.
+5. Invite the office team. On the Inbox plan there’s no charge per person, so the whole office can be in. See [pricing](/pricing).
+
+Supporting people in their homes with cleaning, gardening or maintenance? Read our guide to [visits, quotes and invoices for plan-managed and self-managed participants](/blog/ndis-home-supports-quotes-visits-invoices). [Start free](/signup) and have your number ringing the whole team today.`,
+  },
+  {
+    slug: 'ndis-home-supports-quotes-visits-invoices',
+    cover: '/blog/ndis-home-supports-quotes-visits-invoices/cover.jpg',
+    title: 'Cleaning, gardening and home help for NDIS participants: regular visits, proof of service and invoices',
+    excerpt: 'A fortnightly clean, a monthly garden tidy, a worker who needs the gate code and a plan manager who needs the invoice just so. How home support businesses run regular visits, proof of each one and invoices for plan-managed and self-managed participants with Colvy.',
+    seoDescription: 'How cleaning, gardening and home maintenance businesses serving NDIS participants use Colvy for repeat visits, proof of service and invoices to plan managers.',
+    category: 'Industry guides', accent: GREEN, icon: 'clipboard',
+    date: '2026-11-29T09:00:00+11:00', dateLabel: 'Nov 29, 2026', readTime: '9 min read', author: 'The Colvy Team',
+    takeaways: [
+      'Set each participant’s regular visit to repeat every week, fortnight, four weeks, month or quarter, with the same worker, checklist and price each time.',
+      'Keep proof of every visit on the job: the checklist, photos, time on site and a signature if you want one.',
+      'Mark lines GST-free where they are, put the details a plan manager asks for in the line descriptions, and email the invoice to the plan manager’s address.',
+      'Overdue reminders go to the customer on the job. Turn them off for invoices a plan manager pays.',
+      'Colvy doesn’t make NDIS claims or check prices against the NDIS price limits. Self-managed and plan-managed work fits best.',
+    ],
+    content: `A made-up business, Kestrel Home Help, does house cleaning and garden maintenance. About half its customers are NDIS participants: a fortnightly clean for Mr Abara, a monthly garden tidy for the Nguyens, a one-off spring clean before someone comes home from hospital. Four workers are on the road. The owner writes invoices on Sunday night, and every plan manager seems to want them laid out a little differently.
+
+The work isn’t the hard part. The hard part is the rhythm of regular visits, being able to show that each one happened, and getting invoices paid without a week of emails.
+
+This guide shows how a home support business runs that in Colvy, and where Colvy stops.
+
+## Where Colvy fits
+
+Participants pay for supports in one of three ways: they manage the funding themselves, a plan manager pays invoices for them, or the NDIA manages it. For the first two, you send an invoice to a person or a plan manager, and Colvy does that well.
+
+For NDIA-managed funding, claims go through the NDIA’s own system, and Colvy doesn’t connect to it. Colvy also doesn’t hold the NDIS support catalogue or check your rates against price limits. Your rates and item numbers are yours to get right.
+
+## 1. Agree the work before it starts
+
+With [Jobs & Services](/product/jobs) you build a quote from your own price list: lines for labour, travel, materials and fees, with quantities and rates. Send it by text or email. The participant, or whoever makes decisions with them, opens the link, reads it with your terms and taps **Accept**, typing their name to agree.
+
+\`\`\`chat
+title: Kestrel Home Help · SMS
+you: Hi Mr Abara, here’s the quote for your fortnightly clean, 2 hours each visit: [quote link]. Have a read and tap Accept if you’re happy.
+them: Accepted, thank you. Same lady each time if possible please.
+event: Quote accepted
+\`\`\`
+
+A quote records what was agreed and when. It doesn’t replace a service agreement where you use one.
+
+## 2. Regular visits on repeat
+
+Set the job to repeat every week, 2 weeks, 4 weeks, month or 3 months. Each visit becomes its own job on the board a few weeks ahead, with the same address, the same worker, the same checklist and the same price.
+
+- **Assign the worker.** Colvy warns you if the visit clashes with something else they’re booked on, and it appears on the team calendar.
+- **Notes that save a wasted trip.** The gate code, the dog, the room that’s off limits: put them in a note on the customer and everyone on the job sees them. Internal notes are never sent to the customer.
+- **A message before the visit.** Text the participant from the conversation the day before, in a few words. If they’ve said calls are easier, ring from the app on the business number, so your worker’s own mobile number stays private.
+
+![A gloved hand holding a spray bottle](/blog/ndis-home-supports-quotes-visits-invoices/cleaning.jpg "The same worker, checklist and price each visit.")
+
+Colvy is a job board and a calendar, not a roster. It doesn’t handle worker availability requests, timesheets, awards or travel claims.
+
+## 3. Proof that the visit happened
+
+When an invoice is questioned, the answer is usually “show me”. Each job holds:
+
+- **A checklist**, ticked off on the worker’s phone.
+- **Photos** attached to the job, before and after. Photograph the work, not the person.
+- **Time on the job**, from a start, pause and finish timer.
+- **A signature** on the worker’s phone at the end, if you switch that on in Jobs settings.
+
+A setting limits everyone who isn’t an owner or admin to the jobs they’re on, without prices, quotes or the price list.
+
+> [!TIP] One checklist per kind of visit
+> Build the checklist once for each service: *Fortnightly clean*, *Garden tidy*, *Spring clean*. It keeps the visit consistent when a different worker covers, which matters a great deal to people who rely on routine.
+
+## 4. Invoices a plan manager can pay first time
+
+Create the invoice from the job. A few settings do most of the work:
+
+![Paperwork and a calculator on a desk](/blog/ndis-home-supports-quotes-visits-invoices/paperwork.jpg "Ask each plan manager what they need, and set it up once.")
+
+- **GST-free lines.** Each line can be marked GST-free, and the totals work out correctly when an invoice mixes both. Many NDIS supports are GST-free. Check yours with your accountant.
+- **The details they ask for.** Plan managers commonly want the participant’s name and NDIS number, the dates of support, the support item and your ABN. Put the item and the date in each line’s description, and your ABN and bank details in the payment details that appear on every invoice. Ask each plan manager what they need, and save a quote template so you only type it once.
+- **Send it to the right address.** When you send an invoice by email, you can change the address it goes to, so it reaches the plan manager rather than the participant.
+- **Record how it was paid.** Plan managers usually pay by bank transfer. Record the payment on the invoice and it shows as paid. Self-managing participants can pay by card online from the invoice link.
+
+> [!WARNING] Turn reminders off for plan-managed invoices
+> Colvy chases late invoices by texting or emailing **the customer on the job** 1, 7 and 14 days after the due date. For an invoice a plan manager pays, untick reminders on that invoice, or turn off “Chase late invoices” in Jobs settings, so a participant isn’t chased for a bill someone else is paying.
+
+Colvy doesn’t sync with Xero, MYOB or QuickBooks, so your bookkeeper will still enter or import the totals.
+
+## 5. One place for the questions
+
+A participant’s daughter texts to ask whether Tuesday is still on. A plan manager emails about an invoice. A support coordinator rings about adding a monthly window clean. In Colvy’s [shared inbox](/product/inbox) those land in one place, on the right person’s record, and whoever is free can answer with the history in front of them.
+
+If nobody can pick up, [missed-call text back](/phones/missed-call-text-back) sends the caller a text and their reply comes into the inbox.
+
+## 6. Let people check for themselves
+
+With [customer accounts](/product/customer-accounts) switched on, a customer signs in with a code sent to them and sees what’s coming up, the quotes waiting for them, how their jobs are going and what’s owing. Some participants and families will use it and some won’t. It saves a phone call for those who do.
+
+## 7. When something goes wrong
+
+A missed visit or a complaint needs an owner and a deadline. Turn the conversation into a ticket with a priority and a response target, assign it, and it stays on the list until someone closes it. Your complaints process and any reporting you’re required to do stay as your policies say. Colvy just makes sure the message isn’t lost in someone’s inbox.
+
+## Getting started
+
+1. Add your price list, with your usual rates and which lines are GST-free.
+2. Put your ABN and bank details in the invoice payment details.
+3. Build one checklist per kind of visit.
+4. Set each regular customer’s job to repeat, with the worker assigned.
+5. Decide your rule for reminders: on for private customers, off for plan-managed invoices.
+6. Invite your workers, and switch on the setting that limits them to their own jobs.
+
+Running an office with coordinators and families calling all day? Read our guide to [calls, messages and meet-and-greets for support providers](/blog/ndis-disability-support-providers). [Start free](/signup) and set up your first repeating visit this afternoon.`,
+  },
+  {
     slug: 'food-trucks',
     cover: '/blog/food-trucks/cover.jpg',
     title: 'Own a food truck? Here’s how Colvy can help your business',
