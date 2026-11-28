@@ -9,6 +9,7 @@ const CORAL = '#ff6a4d', BLUE = '#2b59ff', PURPLE = '#7c5cff', GREEN = '#00c48c'
 export const INDUSTRY_POSTS_2: BlogPost[] = [
   {
     slug: 'ndis-disability-support-providers',
+    cover: '/blog/ndis-disability-support-providers/cover.jpg',
     title: 'NDIS and disability support providers: every call answered, everyone kept in the loop',
     excerpt: 'A participant’s mum rings while the office is on another call, a support coordinator emails about capacity, and a worker texts that they’re running late. How support providers run their calls, messages, meet-and-greets and follow-ups in one place with Colvy, and what stays in your care software.',
     seoDescription: 'How NDIS and disability support providers use Colvy: one number and one inbox for participants, families and coordinators, plus bookings with reminders.',
@@ -63,6 +64,8 @@ Three things matter most in a care office:
 - **Tasks with reminders.** “Call Denise back after 2pm” becomes a [task](/product/tasks) with a due time and an owner, on the conversation it came from.
 - **The whole history.** The call on Monday, the text on Tuesday and the email on Friday sit in one thread for that person, whoever answers next.
 
+![A person holding a phone beside a laptop](/blog/ndis-disability-support-providers/inbox.jpg "One thread per person: the call, the text and the email together.")
+
 For the coordinator’s email about capacity, that means someone is assigned, a task is set, and the reply goes from the shared mailbox rather than one person’s.
 
 ## 3. Know who’s who
@@ -85,6 +88,8 @@ A first meeting is easier to arrange when the family can pick a time themselves.
 - **What it is and how long it takes**, such as *Meet and greet (45 min)* or *Plan review catch-up (30 min)*.
 - **Where it happens:** at your office, at the person’s address, by phone or by video.
 - **Who offers it**, so people can choose a familiar face or take the first available.
+
+![People talking around a table with a notebook and coffee](/blog/ndis-disability-support-providers/meeting.jpg "A first meeting is easier when the family picks the time.")
 
 Reminders go out by themselves: a text and an email the day before, asking the person to reply **C** to confirm or **R** to reschedule, and a short text two hours before. Their reply lands in the same conversation.
 
@@ -116,6 +121,7 @@ Supporting people in their homes with cleaning, gardening or maintenance? Read o
   },
   {
     slug: 'ndis-home-supports-quotes-visits-invoices',
+    cover: '/blog/ndis-home-supports-quotes-visits-invoices/cover.jpg',
     title: 'Cleaning, gardening and home help for NDIS participants: regular visits, proof of service and invoices',
     excerpt: 'A fortnightly clean, a monthly garden tidy, a worker who needs the gate code and a plan manager who needs the invoice just so. How home support businesses run regular visits, proof of each one and invoices for plan-managed and self-managed participants with Colvy.',
     seoDescription: 'How cleaning, gardening and home maintenance businesses serving NDIS participants use Colvy for repeat visits, proof of service and invoices to plan managers.',
@@ -161,6 +167,8 @@ Set the job to repeat every week, 2 weeks, 4 weeks, month or 3 months. Each visi
 - **Notes that save a wasted trip.** The gate code, the dog, the room that’s off limits: put them in a note on the customer and everyone on the job sees them. Internal notes are never sent to the customer.
 - **A message before the visit.** Text the participant from the conversation the day before, in a few words. If they’ve said calls are easier, ring from the app on the business number, so your worker’s own mobile number stays private.
 
+![A gloved hand holding a spray bottle](/blog/ndis-home-supports-quotes-visits-invoices/cleaning.jpg "The same worker, checklist and price each visit.")
+
 Colvy is a job board and a calendar, not a roster. It doesn’t handle worker availability requests, timesheets, awards or travel claims.
 
 ## 3. Proof that the visit happened
@@ -180,6 +188,8 @@ A setting limits everyone who isn’t an owner or admin to the jobs they’re on
 ## 4. Invoices a plan manager can pay first time
 
 Create the invoice from the job. A few settings do most of the work:
+
+![Paperwork and a calculator on a desk](/blog/ndis-home-supports-quotes-visits-invoices/paperwork.jpg "Ask each plan manager what they need, and set it up once.")
 
 - **GST-free lines.** Each line can be marked GST-free, and the totals work out correctly when an invoice mixes both. Many NDIS supports are GST-free. Check yours with your accountant.
 - **The details they ask for.** Plan managers commonly want the participant’s name and NDIS number, the dates of support, the support item and your ABN. Put the item and the date in each line’s description, and your ABN and bank details in the payment details that appear on every invoice. Ask each plan manager what they need, and save a quote template so you only type it once.
