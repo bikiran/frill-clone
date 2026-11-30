@@ -11,6 +11,7 @@
 
 import { TWILIO_MASTER, colvyBaseUrl, numberStatusCallbackUrl } from '@/lib/twilio-platform'
 import { numberKindOf, areaPrefixFor, patternForPrefix, ndcFor, type NumberKind } from '@/lib/number-types'
+import { recordNumberSubscription } from '@/lib/number-billing'
 
 /**
  * Numbers Twilio has for sale in the area the customer asked for: the picked
@@ -117,6 +118,9 @@ export async function recordPlatformNumber(db: any, o: RecordNumber): Promise<{ 
     provisioned_by_colvy: true, monthly_cost: o.monthly, is_free: !!o.isFree,
     ...(o.extra || {}),
   })
+
+  // Which subscription pays for this number (lib/number-billing: cancelling it).
+  if (!error) await recordNumberSubscription(db, o.companyId, o.phoneNumber, o.subscriptionId)
 
   if (o.locationId) {
     try {

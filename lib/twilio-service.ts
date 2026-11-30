@@ -264,6 +264,11 @@ export class TwilioService {
     return this.req(`/IncomingPhoneNumbers/${params.phoneNumberSid}.json`, 'POST', form)
   }
 
+  /** Release a number from the account (Twilio stops billing for it). */
+  async releaseNumber(sid: string): Promise<void> {
+    await this.req(`/IncomingPhoneNumbers/${encodeURIComponent(sid)}.json`, 'DELETE')
+  }
+
   async getPhoneNumberSid(phoneNumber: string): Promise<string | null> {
     const data = await this.req(`/IncomingPhoneNumbers.json?PhoneNumber=${encodeURIComponent(phoneNumber)}`, 'GET')
     return data?.incoming_phone_numbers?.[0]?.sid || null

@@ -6,6 +6,7 @@ import { createClient } from '@supabase/supabase-js'
 import { platformTwilio, platformTwilioConfigured, TWILIO_MASTER, colvyBaseUrl, numberStatusCallbackUrl } from '@/lib/twilio-platform'
 import { cleanNumberKind, monthlyPriceAud, bundleSidFor, NO_TOLLFREE, ndcFor } from '@/lib/number-types'
 import { phoneNumberType, twilioNumbersInArea, areaWords } from '@/lib/platform-number'
+import { recordNumberSubscription } from '@/lib/number-billing'
 
 // Whether Twilio has any AU toll-free (1800) numbers to sell, remembered for a
 // few minutes per server so the buy screen can ask on every open without a
@@ -205,6 +206,8 @@ async function provision(req: NextRequest, track: { held: HeldOrder | null }) {
         provisioned_by_colvy: true, monthly_cost: monthly,
       })
     } catch {}
+    // Which subscription pays for it (lib/number-billing).
+    await recordNumberSubscription(db, companyId, numberToBuy, stripeSubscriptionId)
 
     return NextResponse.json({ ok: true, phoneNumber: numberToBuy })
   } catch (err: any) {

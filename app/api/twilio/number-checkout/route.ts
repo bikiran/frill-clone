@@ -54,8 +54,8 @@ export async function POST(req: NextRequest) {
     // 1800 numbers have their own (higher) monthly price and take calls only.
     const kind = cleanNumberKind(numberType)
     const product = kind === 'tollfree'
-      ? { name: 'Colvy 1800 Number', description: 'Australian 1800 number: callers ring free. Calls only.' }
-      : { name: 'Colvy Business Number', description: 'Australian phone number for calls & SMS' }
+      ? { name: 'Colvy 1800 Number', description: 'Australian 1800 number: callers ring free. Calls only. Billed monthly from today, separately from your Colvy plan or trial. Cancel anytime in Settings → Calls & SMS.' }
+      : { name: 'Colvy Business Number', description: 'Australian phone number. Billed monthly from today, separately from your Colvy plan or trial. Cancel anytime in Settings → Calls & SMS.' }
 
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',

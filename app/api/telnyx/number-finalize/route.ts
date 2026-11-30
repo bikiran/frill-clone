@@ -6,6 +6,7 @@ import { TelnyxService } from '@/lib/telnyx-service'
 import { consumeFreeCredit, refundFreeCredit } from '@/lib/free-number-credits'
 import { startNumberPurchase, finishNumberOrderFrom, cancelNumberOrder, LIVE_SUBSCRIPTION, CANCELLED_CHECKOUT, type HeldOrder } from '@/lib/number-orders'
 import { sameAreaPrefix, ndcFor } from '@/lib/number-types'
+import { recordNumberSubscription } from '@/lib/number-billing'
 
 function admin() {
   return createClient(
@@ -215,6 +216,8 @@ async function finalize(req: NextRequest, track: { held: HeldOrder | null }) {
       is_free: freeConsumed,
       telnyx_number_id: orderId || null,
     })
+    // Which subscription pays for it (lib/number-billing).
+    await recordNumberSubscription(db, companyId, numberToBuy!, subscriptionId)
 
     // If assigned to a location, sync the back-reference
     if (locationId) {

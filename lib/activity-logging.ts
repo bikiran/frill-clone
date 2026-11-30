@@ -56,6 +56,8 @@ export type ActivityType =
   | 'ai_agent_updated'
   | 'phone_number_updated'
   | 'phone_number_removed'
+  | 'phone_number_cancelled'
+  | 'phone_number_kept'
   | 'powers_settings_updated'
   | 'powers_coins_adjusted'
 
