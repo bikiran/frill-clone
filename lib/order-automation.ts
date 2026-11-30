@@ -20,6 +20,7 @@ import { DEFAULT_ORDER_MESSAGES, isStaleOrderMessage, withCompletedFallbacks, is
 import { findCustomerGoogleReview } from '@/lib/review-match'
 import { logEnquiryReopened } from '@/lib/conversation-timeline'
 import { customerNoticeHeld } from '@/lib/order-notify'
+import { claimOrderThread, recordOrderThread, claimedConversation } from '@/lib/order-thread-claim'
 
 // WooCommerce's status words — the vocabulary the inbox badge, the message
 // templates and the settings page all use. Each store maps into it.
@@ -93,6 +94,13 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
   const badgeStatus = negativeButActuallyLive ? (resolvedLiveStatus || 'processing') : status
   const dupeKey = { company_id: companyId, order_id: Number(o.externalId), status }
 
+  // A store sends a new order's first events together. Only the first delivery
+  // finds or makes the customer and their conversation; the other waits for
+  // the conversation it settles on (lib/order-thread-claim), so a new customer
+  // gets one conversation, not a second empty one.
+  const thread = await claimOrderThread(db, companyId, o.externalId, o.channel)
+  const claimedConvId = thread.conversationId
+
   // ── Contact: email, then normalised phone; create or backfill blanks ──────
   let contact: any = null
   if (email) {
@@ -143,6 +151,7 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
     const { data: pc } = await db.from('conversations').select('*').eq('id', priorConvId).maybeSingle()
     conv = pc || null
   }
+  if (!conv && claimedConvId) conv = await claimedConversation(db, companyId, claimedConvId)
   if (!conv && o.chatConversationId) {
     const { data: cc } = await db.from('conversations').select('*').eq('id', o.chatConversationId).eq('company_id', companyId).maybeSingle()
     conv = cc || null
@@ -186,6 +195,7 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
     await db.from('conversations').update({ contact_id: contact.id, subject: conv.subject?.startsWith('Order #') ? convSubject : conv.subject }).eq('id', conv.id)
     conv.contact_id = contact.id
   }
+  if (conv?.id) await recordOrderThread(db, companyId, o.externalId, o.channel, conv.id)
   if (conv && convPhone && !conv.sms_number) {
     try {
       await db.from('conversations').update({ sms_number: convPhone, sms_enabled: true }).eq('id', conv.id)
@@ -195,7 +205,7 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
   if (!conv) return
 
   // A new order reopens a closed enquiry — only on the first event we see for it.
-  if (!isNewConv && !priorConvId && ['closed', 'resolved'].includes(String(conv.status || ''))) {
+  if (!isNewConv && !priorConvId && !claimedConvId && ['closed', 'resolved'].includes(String(conv.status || ''))) {
     try {
       await logEnquiryReopened(db, { conversationId: conv.id, companyId, prevStatus: conv.status, actorName: contact?.name || billingName || null, via: 'order' })
       await db.from('conversations').update({ status: 'open' }).eq('id', conv.id)
