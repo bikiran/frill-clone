@@ -21,6 +21,7 @@ import { readStoreJson } from '@/lib/store-response'
 import { forgetWooOrders } from '@/lib/woocommerce-service'
 import { outletRouting, locationForOutlet, locationName } from '@/lib/prexty-outlets'
 import { findTaggedCopies, matchPosCopy, matchColumns, matchDetail } from '@/lib/pos-copies'
+import { claimOrderThread, recordOrderThread, claimedConversation } from '@/lib/order-thread-claim'
 
 // A product changed in WooCommerce. Keep the synced catalogue's stock current,
 // and when it's back IN stock, text everyone on its back-in-stock waitlist
@@ -180,6 +181,13 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
   // tracks whether we've already created the conversation for this order.
   const dupeKey = { company_id: companyId, order_id: order.id, status }
 
+  // WooCommerce sends a new order's "created" and "updated" together. Only the
+  // first delivery finds or makes the customer and their conversation; the
+  // other waits for the conversation it settles on and uses that, so a new
+  // customer gets one conversation (and one contact), not a second empty one.
+  const thread = await claimOrderThread(db, companyId, order.id, 'woocommerce')
+  const claimedConvId = thread.conversationId
+
   // Find-or-create contact by email (fallback phone).
   let contact: any = null
   if (email) {
@@ -257,6 +265,8 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
       .eq('id', priorOrder.conversation_id).maybeSingle()
     conv = pc || null
   }
+  // The conversation the first delivery for this order settled on.
+  if (!conv && claimedConvId) conv = await claimedConversation(db, companyId, claimedConvId)
   if (!conv && contact?.id) {
     const { data: byOrder } = await db.from('conversations').select('*')
       .eq('company_id', companyId).eq('subject', orderSubject).limit(1)
@@ -340,6 +350,8 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
     await db.from('conversations').update({ contact_id: contact.id, subject: conv.subject?.startsWith('Order #') ? convSubject : conv.subject }).eq('id', conv.id)
     conv.contact_id = contact.id
   }
+  // Tell any delivery waiting on this order which conversation it is.
+  if (conv?.id) await recordOrderThread(db, companyId, order.id, 'woocommerce', conv.id)
 
   // Backfill the number on older order threads that predate this, so their
   // replies thread correctly too.
@@ -370,7 +382,7 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
   // so a later status update (pending → processing) doesn't re-open a thread the
   // team deliberately closed afterwards. Matches how an inbound message/call
   // reopens the enquiry.
-  if (!isNewConv && !priorOrder?.conversation_id && ['closed', 'resolved'].includes(String(conv.status || ''))) {
+  if (!isNewConv && !priorOrder?.conversation_id && !claimedConvId && ['closed', 'resolved'].includes(String(conv.status || ''))) {
     try {
       await logEnquiryReopened(db, { conversationId: conv.id, companyId, prevStatus: conv.status, actorName: contact?.name || billingName || null, via: 'order' })
       await db.from('conversations').update({ status: 'open' }).eq('id', conv.id)
