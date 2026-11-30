@@ -69,6 +69,15 @@ export const BLOG_PROSE_CSS = `
   .blog-prose .chat-card em { margin-top: 8px; align-self: flex-start; padding: 7px 14px; border-radius: 999px; background: ${CORAL}; color: #fff; font-style: normal; font-weight: 800; font-size: 13px; }
 
   @media (max-width: 560px) {
+    /* A table of three or more columns: one card per row (lib/markdown). */
+    .blog-prose .table-wrap.stack { overflow-x: visible; }
+    .blog-prose .table-wrap.stack thead { display: none; }
+    .blog-prose .table-wrap.stack table, .blog-prose .table-wrap.stack tbody, .blog-prose .table-wrap.stack tr, .blog-prose .table-wrap.stack td { display: block; width: 100%; box-sizing: border-box; }
+    .blog-prose .table-wrap.stack tr { padding: 14px 16px; border-bottom: 1px solid var(--blog-border, rgba(15,17,25,0.1)); }
+    .blog-prose .table-wrap.stack tr:last-child { border-bottom: none; }
+    .blog-prose .table-wrap.stack td { padding: 2px 0; border-bottom: none; }
+    .blog-prose .table-wrap.stack td:first-child { font-weight: 800; padding-bottom: 4px; }
+    .blog-prose .table-wrap.stack td[data-label]::before { content: attr(data-label); display: block; margin-top: 8px; font-size: 11.5px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--blog-muted, rgba(15,17,25,0.6)); }
     .blog-prose { font-size: 17px; }
     .blog-prose blockquote { font-size: 19px; }
     .blog-prose .chat-bubble { max-width: 88%; }
