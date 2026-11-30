@@ -5,6 +5,7 @@ import { createClient } from '@supabase/supabase-js'
 import { TelnyxService } from '@/lib/telnyx-service'
 import { consumeFreeCredit, refundFreeCredit } from '@/lib/free-number-credits'
 import { startNumberPurchase, finishNumberOrderFrom, cancelNumberOrder, LIVE_SUBSCRIPTION, CANCELLED_CHECKOUT, type HeldOrder } from '@/lib/number-orders'
+import { sameAreaPrefix, ndcFor } from '@/lib/number-types'
 
 function admin() {
   return createClient(
@@ -137,7 +138,10 @@ async function finalize(req: NextRequest, track: { held: HeldOrder | null }) {
 
     // What kind of number was the customer buying? (used if we must substitute)
     const wantedType: any = (numberType === 'mobile' ? 'mobile' : 'local')
-    const searchParams = { country: 'AU', type: wantedType, locality: locality || undefined, areaCode: areaCode || undefined }
+    // A stand-in for a picked number stays in its area (an 03 for an 03), and
+    // with none picked the number comes from the city chosen.
+    const pickedArea = phoneNumberWanted ? (sameAreaPrefix(phoneNumberWanted) || '').replace(/^\+61/, '') : ''
+    const searchParams = { country: 'AU', type: wantedType, locality: locality || undefined, areaCode: (/^[2378]$/.test(pickedArea) ? pickedArea : '') || ndcFor(locality, areaCode) || undefined }
 
     let numberToBuy = phoneNumberWanted
     let substituted = false

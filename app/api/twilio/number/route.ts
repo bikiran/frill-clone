@@ -4,8 +4,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { startNumberPurchase, finishNumberOrderFrom, numberBoughtFor, type HeldOrder } from '@/lib/number-orders'
 import { createClient } from '@supabase/supabase-js'
 import { platformTwilio, platformTwilioConfigured, TWILIO_MASTER, colvyBaseUrl, numberStatusCallbackUrl } from '@/lib/twilio-platform'
-import { cleanNumberKind, monthlyPriceAud, bundleSidFor, NO_TOLLFREE } from '@/lib/number-types'
-import { phoneNumberType } from '@/lib/platform-number'
+import { cleanNumberKind, monthlyPriceAud, bundleSidFor, NO_TOLLFREE, ndcFor } from '@/lib/number-types'
+import { phoneNumberType, twilioNumbersInArea, areaWords } from '@/lib/platform-number'
 
 // Whether Twilio has any AU toll-free (1800) numbers to sell, remembered for a
 // few minutes per server so the buy screen can ask on every open without a
@@ -21,15 +21,6 @@ function admin() {
     process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     { auth: { autoRefreshToken: false, persistSession: false } }
   )
-}
-
-// Australian landline area code (the digit after +61) for each city the
-// "Get a business number" screen offers. Matches lib/telnyx-service.ts.
-const AU_CITY_NDC: Record<string, string> = {
-  'Melbourne': '3', 'Hobart': '3', 'Geelong': '3',
-  'Sydney': '2', 'Canberra': '2', 'Newcastle': '2', 'Wollongong': '2',
-  'Brisbane': '7', 'Gold Coast': '7', 'Cairns': '7', 'Townsville': '7',
-  'Perth': '8', 'Adelaide': '8', 'Darwin': '8',
 }
 
 const NOT_CONFIGURED = 'Twilio number provisioning is not configured yet. The platform admin needs to set TWILIO_MASTER_ACCOUNT_SID and TWILIO_MASTER_AUTH_TOKEN in the environment.'
@@ -72,7 +63,7 @@ export async function GET(req: NextRequest) {
     // Twilio's AreaCode filter only works for US/Canada numbers, so the city a
     // business picked was being ignored and a Melbourne shop could be offered a
     // Sydney 02 number. Keep only numbers with the city's area code instead.
-    const ndc = type === 'local' ? (AU_CITY_NDC[city] || (areaCode && /^[2378]$/.test(areaCode) ? areaCode : '')) : ''
+    const ndc = type === 'local' ? ndcFor(city, areaCode) : ''
     let raw: any[] = []
     if (ndc) {
       const inArea = (list: any[]) => list.filter(n => String(n.phone_number || '').startsWith(`+61${ndc}`))
@@ -127,7 +118,7 @@ async function provision(req: NextRequest, track: { held: HeldOrder | null }) {
     // Buys a number on Colvy's own account with no payment check of its own:
     // only the Stripe webhook (after a verified payment) may call it.
     if (!isInternalCall(req)) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
-    const { companyId, phoneNumber, numberType, locationId, stripeSubscriptionId, sessionId } = await req.json()
+    const { companyId, phoneNumber, numberType, locationId, stripeSubscriptionId, sessionId, locality, areaCode } = await req.json()
     if (!companyId) return NextResponse.json({ error: 'Missing companyId' }, { status: 400 })
 
     const db = admin()
@@ -144,13 +135,15 @@ async function provision(req: NextRequest, track: { held: HeldOrder | null }) {
     const svc = platformTwilio()!
     const base = colvyBaseUrl()
 
-    // Pick the number (first available if none chosen).
+    // Pick the number: none chosen ("Buy a number"), one in the city chosen.
     const kind = cleanNumberKind(numberType)
     let numberToBuy = phoneNumber
     if (!numberToBuy) {
-      const available = await svc.searchAvailableNumbers({ country: 'AU', type: kind, limit: 1 })
-      numberToBuy = available?.[0]?.phone_number
-      if (!numberToBuy) return NextResponse.json({ error: kind === 'tollfree' ? NO_TOLLFREE : 'No Australian numbers available right now — try again shortly.' }, { status: 502 })
+      numberToBuy = (await twilioNumbersInArea(svc, { type: kind, city: locality, areaCode, want: 1 }))[0]
+      if (!numberToBuy) {
+        const where = areaWords({ type: kind, city: locality, areaCode })
+        return NextResponse.json({ error: kind === 'tollfree' ? NO_TOLLFREE : where === 'Australian' ? 'No Australian numbers available right now — try again shortly.' : `No ${where} numbers are free right now — try again shortly.` }, { status: 502 })
+      }
     }
 
     // The company's regulatory bundle for this kind of number (AU requires it —

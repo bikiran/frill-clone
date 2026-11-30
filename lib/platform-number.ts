@@ -10,7 +10,52 @@
 //      the number is in phone_numbers (and on its location, when one is given).
 
 import { TWILIO_MASTER, colvyBaseUrl, numberStatusCallbackUrl } from '@/lib/twilio-platform'
-import { numberKindOf } from '@/lib/number-types'
+import { numberKindOf, areaPrefixFor, patternForPrefix, ndcFor, type NumberKind } from '@/lib/number-types'
+
+/**
+ * Numbers Twilio has for sale in the area the customer asked for: the picked
+ * number's area for a stand-in, else the city chosen on the buy screen. Never
+ * another area. "Buy a number" used to buy the first Australian number Twilio
+ * listed, and a stand-in for a picked number any Australian one, so a business
+ * that chose Melbourne could be sold a Sydney 02. With no area to keep (a
+ * landline with no city), any number of the kind, as before.
+ */
+export async function twilioNumbersInArea(svc: { searchAvailableNumbers: (p: any) => Promise<any[]> }, o: {
+  type: NumberKind
+  city?: string | null
+  areaCode?: string | null
+  /** A stand-in for this number: same area. */
+  like?: string | null
+  exclude?: string | null
+  want?: number
+}): Promise<string[]> {
+  const prefix = areaPrefixFor(o)
+  const want = o.want || 3
+  const out: string[] = []
+  const add = (list: any[]) => {
+    for (const n of list || []) {
+      const p = String(n?.phone_number || '')
+      if (p && p !== o.exclude && (!prefix || p.startsWith(prefix)) && !out.includes(p)) out.push(p)
+    }
+  }
+  const tries: Array<() => Promise<any[]>> = []
+  if (prefix) tries.push(() => svc.searchAvailableNumbers({ country: 'AU', type: o.type, contains: patternForPrefix(prefix), limit: 20 }))
+  if (prefix && o.city && o.type === 'local') tries.push(() => svc.searchAvailableNumbers({ country: 'AU', type: o.type, inLocality: o.city, limit: 20 }))
+  tries.push(() => svc.searchAvailableNumbers({ country: 'AU', type: o.type, limit: prefix ? 50 : 5 }))
+  // Twilio can refuse a filter for a country; that one just finds nothing.
+  for (const t of tries) { if (out.length >= want) break; try { add(await t()) } catch {} }
+  return out
+}
+
+/** "Melbourne (03)", "03", "mobile": the area a purchase was kept to, for a message. */
+export function areaWords(o: { type: NumberKind; city?: string | null; areaCode?: string | null; like?: string | null }): string {
+  if (o.type === 'mobile') return 'mobile'
+  if (o.type === 'tollfree') return '1800'
+  const prefix = areaPrefixFor(o)
+  const code = prefix ? `0${prefix.slice(3)}` : ''
+  if (!o.like && o.city && ndcFor(o.city, o.areaCode)) return `${o.city} (${code})`
+  return code || 'Australian'
+}
 
 /** The webhooks every Colvy number on the platform account uses. */
 export function numberWebhooks(base: string = colvyBaseUrl()): { smsUrl: string; voiceUrl: string; statusCallback: string } {

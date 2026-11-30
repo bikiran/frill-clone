@@ -384,6 +384,9 @@ export async function POST(req: NextRequest) {
                 phoneNumber: meta.phoneNumber || undefined,
                 numberType: meta.numberType || undefined,
                 locationId: meta.locationId || undefined,
+                // The city chosen on the buy screen: no number picked, one there.
+                locality: meta.locality || undefined,
+                areaCode: meta.areaCode || undefined,
                 stripeSubscriptionId: session.subscription,
                 // The route claims this checkout before buying, so it and the
                 // calls page's finalize never both buy a number for it.

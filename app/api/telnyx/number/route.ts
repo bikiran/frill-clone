@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { startNumberPurchase, finishNumberOrderFrom, numberBoughtFor, type HeldOrder } from '@/lib/number-orders'
 import { createClient } from '@supabase/supabase-js'
 import { TelnyxService } from '@/lib/telnyx-service'
+import { ndcFor } from '@/lib/number-types'
 
 function admin() {
   return createClient(
@@ -77,7 +78,7 @@ async function provision(req: NextRequest, track: { held: HeldOrder | null }) {
     // Buys a number on Colvy's own account with no payment check of its own:
     // only the Stripe webhook (after a verified payment) may call it.
     if (!isInternalCall(req)) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
-    const { companyId, phoneNumber, stripeSubscriptionId, sessionId } = await req.json()
+    const { companyId, phoneNumber, stripeSubscriptionId, sessionId, locality, areaCode } = await req.json()
     if (!companyId) return NextResponse.json({ error: 'Missing companyId' }, { status: 400 })
 
     const db = admin()
@@ -93,10 +94,11 @@ async function provision(req: NextRequest, track: { held: HeldOrder | null }) {
     }
     const svc = new TelnyxService(PLATFORM_KEY)
 
-    // If no specific number requested, grab the first available AU local number
+    // No specific number requested: the first available in the city chosen
+    // (Melbourne gets an 03), else any AU local number.
     let numberToBuy = phoneNumber
     if (!numberToBuy) {
-      const available = await svc.searchAvailableNumbers({ country: 'AU', type: 'local', limit: 1 })
+      const available = await svc.searchAvailableNumbers({ country: 'AU', type: 'local', limit: 1, locality: locality || undefined, areaCode: ndcFor(locality, areaCode) || undefined })
       numberToBuy = available?.[0]?.phone_number
       if (!numberToBuy) return NextResponse.json({ error: 'No Australian numbers available right now — try again shortly' }, { status: 502 })
     }

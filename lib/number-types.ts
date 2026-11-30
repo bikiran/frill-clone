@@ -50,6 +50,75 @@ export function numberKindOf(e164: string): NumberKind | 'localrate' {
   return 'local'
 }
 
+/**
+ * The start every stand-in for this number must share, so a number that can't
+ * be bought after payment is never swapped for one in another area: an 03
+ * (Melbourne) number for an 03, a mobile for a mobile, an 1800 for an 1800.
+ * Null when there's no number to match.
+ */
+// Australian landline area code (the digit after +61) for each city the
+// "Get a business number" screen offers.
+export const AU_CITY_NDC: Record<string, string> = {
+  'Melbourne': '3', 'Hobart': '3', 'Geelong': '3',
+  'Sydney': '2', 'Canberra': '2', 'Newcastle': '2', 'Wollongong': '2',
+  'Brisbane': '7', 'Gold Coast': '7', 'Cairns': '7', 'Townsville': '7',
+  'Perth': '8', 'Adelaide': '8', 'Darwin': '8',
+}
+
+/** The landline area code digit for a city (or a bare 2/3/7/8 given), else ''. */
+export function ndcFor(city?: string | null, areaCode?: string | null): string {
+  const byCity = city ? AU_CITY_NDC[String(city)] : ''
+  if (byCity) return byCity
+  const a = String(areaCode || '').replace(/^0/, '')
+  return /^[2378]$/.test(a) ? a : ''
+}
+
+/**
+ * Where a number must start to be what the customer asked for: the picked
+ * number's area, else (a landline) the city they chose, else its kind.
+ * Null: any Australian number of that kind will do.
+ */
+export function areaPrefixFor(o: { type: NumberKind; city?: string | null; areaCode?: string | null; like?: string | null }): string | null {
+  if (o.like) return sameAreaPrefix(o.like)
+  if (o.type === 'mobile') return '+614'
+  if (o.type === 'tollfree') return '+611800'
+  const ndc = ndcFor(o.city, o.areaCode)
+  return ndc ? `+61${ndc}` : null
+}
+
+/** A Twilio "Contains" pattern for a whole number under this prefix (+613********). */
+export function patternForPrefix(prefix: string): string {
+  const len = prefix.startsWith('+611800') ? 13 : 12
+  return prefix + '*'.repeat(Math.max(0, len - prefix.length))
+}
+
+const nationalDigits = (n: string | null | undefined) => String(n || '').replace(/[^\d]/g, '').replace(/^61/, '').replace(/^0/, '')
+
+export function sameAreaPrefix(e164: string | null | undefined): string | null {
+  const d = nationalDigits(e164)
+  if (!d) return null
+  if (d.startsWith('1800')) return '+611800'
+  if (d.startsWith('13')) return '+6113'
+  return `+61${d[0]}`
+}
+
+/** "03", "04 (mobile)", "1800": how the area is said to a customer. */
+export function areaLabel(e164: string | null | undefined): string {
+  const p = sameAreaPrefix(e164)
+  if (!p) return 'Australian'
+  if (p === '+611800') return '1800'
+  if (p === '+6113') return '13'
+  return p === '+614' ? 'mobile' : `0${p.slice(3)}`
+}
+
+/** A Twilio "Contains" pattern for a number in the same area (+613********). */
+export function sameAreaPattern(e164: string | null | undefined): string | null {
+  const p = sameAreaPrefix(e164)
+  if (!p) return null
+  const full = `+61${nationalDigits(e164)}`
+  return p + '*'.repeat(Math.max(0, full.length - p.length))
+}
+
 const num = (v: string | undefined, fallback: number) => {
   const n = parseFloat(String(v ?? ''))
   return Number.isFinite(n) && n >= 0 ? n : fallback

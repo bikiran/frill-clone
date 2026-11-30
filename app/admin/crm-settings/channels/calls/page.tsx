@@ -140,6 +140,7 @@ export default function TelnyxIntegration() {
           phoneNumber: qp.get('phoneNumber') || undefined,
           numberType: qp.get('numberType') || 'local',
           locationId: qp.get('locationId') || undefined,
+          locality: qp.get('locality') || undefined,
         } : {}
         setSuccess(isFree ? 'Setting up your number, this can take up to a minute…' : 'Payment received — setting up your number, this can take up to a minute…')
         let tries = 0
@@ -157,7 +158,8 @@ export default function TelnyxIntegration() {
               const r2 = await authFetch(`/api/${provParam}/setup?companyId=${cid}`)
               const s2 = await r2.json()
               if (s2.integration) setIntegration(s2.integration)
-              setSuccess(`Your business number ${d.phoneNumber} is live.`)
+              // Say so when the number had to be swapped (one in the same area).
+              setSuccess(`Your business number ${fmtNumber(d.phoneNumber)} is live.${d.notice ? ` ${d.notice}` : ''}`)
               return
             }
             if ('retryIn' in next) { setTimeout(attempt, next.retryIn); return } // payment settling, or being bought
@@ -258,7 +260,9 @@ export default function TelnyxIntegration() {
       const { data: { session } } = await supabase.auth.getSession()
       const res = await authFetch(`/api/${numProvider}/number-checkout`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ companyId, email: session?.user?.email, phoneNumber, numberType, locationId: assignLocationId || undefined }),
+        // The city chosen for a landline goes along, so "Buy a number" (no
+        // number picked) buys one there: Melbourne gets an 03, not any number.
+        body: JSON.stringify({ companyId, email: session?.user?.email, phoneNumber, numberType, locationId: assignLocationId || undefined, ...(numberType === 'local' && numberCity ? { locality: numberCity } : {}) }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Could not start checkout')
@@ -268,6 +272,7 @@ export default function TelnyxIntegration() {
         const params = new URLSearchParams({ provisioning: '1', provider: numProvider, free: '1', numberType })
         if (phoneNumber) params.set('phoneNumber', phoneNumber)
         if (assignLocationId) params.set('locationId', assignLocationId)
+        if (numberType === 'local' && numberCity) params.set('locality', numberCity)
         window.location.href = `/admin/crm-settings/channels/calls?${params.toString()}`
         return
       }
