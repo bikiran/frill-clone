@@ -7,6 +7,7 @@
 
 import { recoverAbandonedCarts } from '@/lib/abandoned-carts'
 import { runOrderAutomation, type NormalOrder, type OrderStatusWord } from '@/lib/order-automation'
+import { shopifyTracking } from '@/lib/shopify-tracking'
 
 const upper = (s: any) => String(s || '').toUpperCase()
 const amount = (set: any): number => parseFloat(set?.shopMoney?.amount) || 0
@@ -50,6 +51,7 @@ export function toNormalOrder(o: any): NormalOrder {
     shippingMethod: o.shippingLines?.nodes?.[0]?.title || null,
     createdAt: o.processedAt || o.createdAt || null,
     chatConversationId: chatConv,
+    tracking: shopifyTracking(o),
   }
 }
 

@@ -3,7 +3,8 @@
 // agree on what's sent).
 //
 // Placeholders: {name} first name, {full_name}, #{order}, {business},
-// {amount} (refund), {total}.
+// {amount} (refund), {total}, {tracking} (the tracking link, where the store
+// has one: Shopify).
 //
 // "Completed" means different things depending on how the order was fulfilled,
 // so it has three messages: shipped (tracking already sent), shipped with no
@@ -18,6 +19,8 @@ export const DEFAULT_ORDER_MESSAGES: Record<string, string> = {
   completed: 'Hi {name}, your order #{order} has been dispatched. Thanks for choosing {business}!',
   completed_no_tracking: "Hi {name}, your order #{order} has been dispatched. We'll send tracking details soon. Thanks for choosing {business}!",
   completed_pickup: 'Hi {name}, thanks for collecting your order #{order}. We hope you love it!\n\n- {business}',
+  // Tracking the store added after "We'll send tracking details soon" went out.
+  tracking_update: "Hi {name}, here's the tracking for your order #{order}:\n{tracking}\n\n- {business}",
   'on-hold': 'Hi {name}, your order #{order} is on hold while we confirm a few details. We\'ll be in touch shortly — reply here anytime.',
 }
 
@@ -67,6 +70,30 @@ export function isPickupMethod(method: string | null | undefined, methodId?: str
 export function completedKey(o: { pickup: boolean; trackingSent: boolean }): CompletedKey {
   if (o.pickup) return 'completed_pickup'
   return o.trackingSent ? 'completed' : 'completed_no_tracking'
+}
+
+export type Parcel = { carrier: string | null; number: string | null; url: string | null }
+
+/** The tracking as text: each parcel's link, or its number (and carrier) where there's no link. */
+export function trackingText(parcels: Parcel[] | null | undefined): string {
+  return (parcels || [])
+    .map(p => p.url || [p.number, p.carrier ? `(${p.carrier})` : ''].filter(Boolean).join(' '))
+    .filter(Boolean).join('\n')
+}
+
+/**
+ * A shipped order's message with its tracking: in place of {tracking} if the
+ * business put it in their wording, otherwise on its own paragraph at the end
+ * ("Track your parcel: <link>"). Plain keyboard characters only, so it can't
+ * turn a text into the costlier Unicode kind.
+ */
+export function withTracking(body: string, parcels: Parcel[] | null | undefined): string {
+  const text = trackingText(parcels)
+  if (/\{tracking\}/.test(body)) return body.replace(/\{tracking\}/g, text)
+  if (!text) return body
+  const list = (parcels || []).filter(p => p.url || p.number)
+  const head = list.length > 1 ? 'Track your parcels:\n' : list[0]?.url ? 'Track your parcel: ' : 'Tracking number: '
+  return `${body.trimEnd()}\n\n${head}${text}`
 }
 
 /**

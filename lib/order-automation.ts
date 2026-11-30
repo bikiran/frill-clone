@@ -16,7 +16,7 @@ import { linkContactIdentity, linkedContacts } from '@/lib/identity'
 import { attributeOrderToLinks } from '@/lib/link-attribution'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
 import { claimEvent, claimOrderAnnouncement, orderAlertVerb } from '@/lib/order-alerts'
-import { DEFAULT_ORDER_MESSAGES, isStaleOrderMessage, withCompletedFallbacks, isPickupMethod, completedKey, trackingAlreadySent, withReviewLine, reviewRequestsOn } from '@/lib/order-messages'
+import { DEFAULT_ORDER_MESSAGES, isStaleOrderMessage, withCompletedFallbacks, isPickupMethod, completedKey, trackingAlreadySent, withReviewLine, reviewRequestsOn, withTracking, type Parcel } from '@/lib/order-messages'
 import { findCustomerGoogleReview } from '@/lib/review-match'
 import { logEnquiryReopened } from '@/lib/conversation-timeline'
 import { customerNoticeHeld } from '@/lib/order-notify'
@@ -43,6 +43,7 @@ export type NormalOrder = {
   shippingMethod?: string | null // e.g. "Flat rate", "Click & Collect - Somerton"
   createdAt: string | null
   chatConversationId?: string | null   // set when the order was created from a Colvy chat
+  tracking?: Parcel[] | null           // the store's tracking for its shipments, newest first (Shopify)
 }
 
 export type OrderAutomationHooks = {
@@ -255,6 +256,7 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
 
   // ── The customer message ──────────────────────────────────────────────────
   // Completed: shipped (tracking sent or not yet) or picked up.
+  let sendTracking = false
   if (status === 'completed' && !seenEvent && !o.isPos) {
     let convIds: string[] = [conv.id]
     if (contact?.id) {
@@ -265,7 +267,11 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
     }
     const pickup = isPickupMethod(o.shippingMethod)
     const trackingSent = pickup ? false : await trackingAlreadySent(db, companyId, { channel: o.channel, externalId: o.externalId, createdAt: o.createdAt, conversationIds: convIds })
-    template = messages[completedKey({ pickup, trackingSent })]
+    // The store has the tracking (Shopify keeps it on each shipment): the
+    // dispatch message carries the link, instead of "We'll send tracking
+    // details soon".
+    sendTracking = !pickup && !trackingSent && !!o.tracking?.length
+    template = messages[completedKey({ pickup, trackingSent: trackingSent || sendTracking })]
   }
   const isNewOrderStatus = THANKYOU.includes(status)
   let shouldSend = !seenEvent && !!template && (cfg.enabled || isNewOrderStatus)
@@ -310,27 +316,13 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
   const heldByTeam = await customerNoticeHeld(db, companyId, dupeKey.order_id, status)
   if (shouldSend && heldByTeam) shouldSend = false
 
-  if (shouldSend) {
-    const refundedAmount = o.refundedTotal ? money(Math.abs(o.refundedTotal)) : money(o.total)
-    let body = template
-      .replace(/\{business\}/g, businessName)
-      .replace(/\{name\}/g, firstName)
-      .replace(/\{full_name\}/g, billingName || displayName)
-      .replace(/\{order\}/g, String(o.number))
-      .replace(/\{amount\}/g, refundedAmount)
-      .replace(/\{total\}/g, money(o.total))
-    // The Google review reminder is part of the Completed message (one row, one
-    // send), unless this customer has already left a Google review.
-    // Not when Review requests are switched on too: that sends its own ask a
-    // day later, and the customer would be asked twice for one order.
-    if (status === 'completed' && cfg.review_url && !(await reviewRequestsOn(db, companyId)) && !(await findCustomerGoogleReview(db, companyId, contact?.id)).reviewed) {
-      body = withReviewLine(body, cfg.review_url)
-    }
+  // Into the thread, then to the customer (text or email, as the business set).
+  const sendToCustomer = async (body: string, kind: string, withLink: boolean) => {
     const { data: autoMsg } = await db.from('messages').insert({
       conversation_id: conv.id, company_id: companyId,
       sender_type: 'agent', sender_name: businessName, content: body,
       message_type: 'text', is_read: true,
-      metadata: { auto: true, order_automation: status, order_id: o.externalId },
+      metadata: { auto: true, order_automation: kind, order_id: o.externalId, ...(withLink ? { tracking: true } : {}) },
     }).select('id').maybeSingle()
     await db.from('conversations').update({ last_message: body, last_message_at: new Date().toISOString() }).eq('id', conv.id)
     try {
@@ -342,7 +334,7 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
         channelSetting: cfg.channel === 'sms' || cfg.channel === 'email' ? cfg.channel : 'auto',
         threadMessageId: autoMsg?.id || null,
         newCustomerDefault: 'email', sendingHours: true,
-        senderName: businessName, subject: `Update on your order #${o.number}`,
+        senderName: businessName, subject: kind === 'tracking_update' ? `Tracking for your order #${o.number}` : `Update on your order #${o.number}`,
         origin: process.env.NEXT_PUBLIC_SITE_URL || 'https://colvy.com',
         force: !!(cfg.also_sms || cfg.also_email), db,
       })
@@ -362,6 +354,48 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
         } catch {}
       }
     } catch (e) { console.error('[order automation] delivery failed', e) }
+  }
+
+  if (shouldSend) {
+    const refundedAmount = o.refundedTotal ? money(Math.abs(o.refundedTotal)) : money(o.total)
+    let body = template
+      .replace(/\{business\}/g, businessName)
+      .replace(/\{name\}/g, firstName)
+      .replace(/\{full_name\}/g, billingName || displayName)
+      .replace(/\{order\}/g, String(o.number))
+      .replace(/\{amount\}/g, refundedAmount)
+      .replace(/\{total\}/g, money(o.total))
+    body = withTracking(body, sendTracking ? o.tracking : [])
+    // The Google review reminder is part of the Completed message (one row, one
+    // send), unless this customer has already left a Google review.
+    // Not when Review requests are switched on too: that sends its own ask a
+    // day later, and the customer would be asked twice for one order.
+    if (status === 'completed' && cfg.review_url && !(await reviewRequestsOn(db, companyId)) && !(await findCustomerGoogleReview(db, companyId, contact?.id)).reviewed) {
+      body = withReviewLine(body, cfg.review_url)
+    }
+    await sendToCustomer(body, status, sendTracking)
+  }
+
+  // ── Tracking that arrives after the dispatch message ──────────────────────
+  // "We'll send tracking details soon" went out, and now the store has it (a
+  // later update to the order): send it, once. Only where that message really
+  // reached the customer (it goes out whether or not the other order messages
+  // are on, like the thank-you).
+  if (status === 'completed' && seenEvent && !o.isPos && o.tracking?.length && !heldByTeam && !isPickupMethod(o.shippingMethod)) {
+    try {
+      const promised = await sentWithoutTracking(db, companyId, conv.id, contact?.id || null, o.externalId)
+      const already = promised ? await trackingAlreadySent(db, companyId, { channel: o.channel, externalId: o.externalId, createdAt: o.createdAt, conversationIds: promised.convIds }) : true
+      const template = String(messages.tracking_update || '').trim()
+      if (promised && !already && template && await claimEvent(db, companyId, dupeKey.order_id, 'tracking')) {
+        const body = withTracking(template
+          .replace(/\{business\}/g, businessName)
+          .replace(/\{name\}/g, firstName)
+          .replace(/\{full_name\}/g, billingName || displayName)
+          .replace(/\{order\}/g, String(o.number))
+          .replace(/\{total\}/g, money(o.total)), o.tracking)
+        await sendToCustomer(body, 'tracking_update', true)
+      }
+    } catch (e) { console.error('[order automation] tracking update failed', e) }
   }
 
   // ── Attribution: what Colvy can defend ────────────────────────────────────
@@ -405,4 +439,23 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
       }
     } catch (e) { console.error('[order automation] review request failed', e) }
   }
+}
+
+/**
+ * Did this order's dispatch message go out saying tracking would follow? The
+ * automated Completed message for it, in the customer's conversations, sent
+ * without a tracking link. Returns the conversations looked in.
+ */
+async function sentWithoutTracking(db: any, companyId: string, convId: string, contactId: string | null, externalId: string): Promise<{ convIds: string[] } | null> {
+  let convIds: string[] = [convId]
+  if (contactId) {
+    try {
+      const { data: cvs } = await db.from('conversations').select('id').eq('company_id', companyId).eq('contact_id', contactId).limit(50)
+      convIds = Array.from(new Set([convId, ...(cvs || []).map((c: any) => c.id)]))
+    } catch {}
+  }
+  const { data } = await db.from('messages').select('id, metadata')
+    .in('conversation_id', convIds).eq('metadata->>order_automation', 'completed').eq('metadata->>order_id', String(externalId)).limit(5)
+  const sent = (data || []).filter((m: any) => !m.metadata?.tracking && !m.metadata?.delivery_failed)
+  return sent.length ? { convIds } : null
 }
