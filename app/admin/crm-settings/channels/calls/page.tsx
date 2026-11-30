@@ -14,6 +14,8 @@ import { finalizeNext } from '@/lib/number-finalize-poll'
 import NumberPortingCard from '@/components/NumberPortingCard'
 import { KIND_LABEL, TOLLFREE_NOTE, TOLLFREE_VOLUME_NOTE, NO_TOLLFREE, LOCAL_RATE_SOON, type NumberKind } from '@/lib/number-types'
 import BrandLogo from '@/components/BrandLogo'
+import { confirmDialog } from '@/components/ConfirmDialog'
+import { effectivePlan } from '@/lib/plan'
 
 export default function TelnyxIntegration() {
   const [companyId, setCompanyId] = useState<string | null>(null)
@@ -27,6 +29,13 @@ export default function TelnyxIntegration() {
   // Free numbers a platform admin has granted this business. While > 0, the buy
   // flow skips payment, so the UI shows "Free" instead of a monthly price.
   const [freeCredits, setFreeCredits] = useState(0)
+  // The plan right now: a number bought on the trial is charged from the day
+  // it's bought, and on any plan it's on top of the plan (said at the price).
+  const [planNow, setPlanNow] = useState<string>('')
+  // Each number's own subscription (lib/number-billing): renewing, ending on a
+  // date, or included in the Business number plan. Keyed by phone number.
+  const [billing, setBilling] = useState<Record<string, any>>({})
+  const [billingBusy, setBillingBusy] = useState('')
   const [loading, setLoading] = useState(true)
   const [integration, setIntegration] = useState<any>(null)
   const [numbers, setNumbers] = useState<any[]>([])
@@ -110,10 +119,11 @@ export default function TelnyxIntegration() {
       // (read alongside the number setup, which doesn't depend on it).
       if (cid) {
         await Promise.all([
-          Promise.resolve((supabase as any).from('companies').select('number_provider, free_number_credits').eq('id', cid).maybeSingle())
+          Promise.resolve((supabase as any).from('companies').select('number_provider, free_number_credits, plan, trial_ends_at').eq('id', cid).maybeSingle())
             .then(({ data: co }: any) => {
               setNumProvider(co?.number_provider === 'telnyx' ? 'telnyx' : 'twilio')
               setFreeCredits(Number(co?.free_number_credits || 0))
+              setPlanNow(effectivePlan(co?.plan, co?.trial_ends_at))
             }).catch(() => {}),
           loadIntegration(cid),
         ])
@@ -194,12 +204,63 @@ export default function TelnyxIntegration() {
   }
 
   const loadNumbers = async (cid: string) => {
+    loadBilling(cid)
     try {
       const res = await authFetch(`/api/telnyx/numbers?companyId=${cid}`)
       const data = await res.json()
       setNumbers(data.numbers || [])
       setLocations(data.locations || [])
     } catch {}
+  }
+
+  const loadBilling = async (cid: string) => {
+    try {
+      const res = await authFetch(`/api/numbers/billing?companyId=${cid}`)
+      const data = await res.json()
+      const byNumber: Record<string, any> = {}
+      for (const b of data.numbers || []) byNumber[b.phoneNumber] = b
+      setBilling(byNumber)
+    } catch {}
+  }
+
+  // What a number costs, said where it's bought: charged today, monthly, and
+  // not part of the trial or the plan (it was only "Cancel anytime").
+  const numberPriceNote = planNow === 'trial'
+    ? 'Charged today, then monthly. Not part of your free trial: it carries on after the trial ends. Cancel anytime.'
+    : planNow === 'phone'
+      ? 'Charged today, then monthly, on top of your plan (its included number is free). Cancel anytime.'
+      : 'Charged today, then monthly, on top of your plan. Cancel anytime.'
+
+  const endsOn = (iso?: string | null) => iso ? new Date(iso).toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric' }) : ''
+
+  // Cancel one number (at the end of the month it's paid for) or keep it after all.
+  const changeNumberBilling = async (phoneNumber: string, action: 'cancel' | 'keep') => {
+    if (!companyId) return
+    const b = billing[phoneNumber]
+    if (action === 'cancel') {
+      const until = endsOn(b?.periodEnd)
+      const ok = await confirmDialog({
+        title: `Cancel ${fmtNumber(phoneNumber)}?`,
+        message: `${until ? `It keeps working until ${until}, and you won’t be charged again.` : 'You won’t be charged for it again.'} After that it’s released: calls and texts to it stop, and the number can’t be got back. You can keep it any time before then.`,
+        confirmLabel: 'Cancel number', cancelLabel: 'Keep it', tone: 'danger',
+      })
+      if (!ok) return
+    }
+    setBillingBusy(phoneNumber); setError(''); setSuccess('')
+    try {
+      const res = await authFetch('/api/numbers/billing', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ companyId, phoneNumber, action }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d.error || 'That didn’t work. Try again.')
+      if (d.billing) setBilling(prev => ({ ...prev, [phoneNumber]: d.billing }))
+      const until = endsOn(d.billing?.periodEnd)
+      setSuccess(action === 'cancel'
+        ? `${fmtNumber(phoneNumber)} is cancelled.${until ? ` It works until ${until}, then it’s released.` : ''}`
+        : `${fmtNumber(phoneNumber)} will keep renewing.`)
+    } catch (e: any) { setError(e.message) }
+    finally { setBillingBusy('') }
   }
 
   const assignNumberToLocation = async (numberId: string, locationId: string) => {
@@ -393,12 +454,23 @@ export default function TelnyxIntegration() {
                         </div>
                         <div className="cs-num-meta">
                           <span><Icon name="check" size={12} /> {kind === 'tollfree' ? 'Calls only' : kind === 'mobile' ? 'Calls & SMS' : 'Calls'}</span>
-                          {n.provisioned_by_colvy && <span>${n.monthly_cost || 15}/month</span>}
+                          {(() => {
+                            const b = billing[n.phone_number]
+                            if (b?.included) return <span>Included in your plan</span>
+                            if (b?.cancelAtPeriodEnd) return <span className="cs-chip amber">Ends {endsOn(b.periodEnd)}</span>
+                            return n.provisioned_by_colvy ? <span>${b?.monthly || n.monthly_cost || 15}/month</span> : null
+                          })()}
                         </div>
                       </div>
                       {!n.is_primary && n.id !== 'legacy' && (
                         <button type="button" className="cs-ghost" onClick={() => makePrimary(n.id)}>Make primary</button>
                       )}
+                      {/* Its own monthly charge: cancel it, or keep it after all. */}
+                      {billing[n.phone_number]?.paid && (billing[n.phone_number].cancelAtPeriodEnd ? (
+                        <button type="button" className="cs-ghost" disabled={billingBusy === n.phone_number} onClick={() => changeNumberBilling(n.phone_number, 'keep')}>{billingBusy === n.phone_number ? '…' : 'Keep number'}</button>
+                      ) : (
+                        <button type="button" className="cs-ghost danger" disabled={billingBusy === n.phone_number} onClick={() => changeNumberBilling(n.phone_number, 'cancel')}>{billingBusy === n.phone_number ? '…' : 'Cancel number'}</button>
+                      ))}
                     </div>
 
                     {/* Location assignment (only if the company has locations) */}
@@ -511,7 +583,7 @@ export default function TelnyxIntegration() {
                   {freeCredits > 0 ? (
                     <><b className="free">Free</b><span>Included on your plan · no card needed</span></>
                   ) : (
-                    <><b>${available[0]?.monthly || (numberType === 'tollfree' ? tollfree?.monthly || 25 : 15)}<em>/month</em></b><span>Cancel anytime</span></>
+                    <><b>${available[0]?.monthly || (numberType === 'tollfree' ? tollfree?.monthly || 25 : 15)}<em>/month</em></b><span>{numberPriceNote}</span></>
                   )}
                 </div>
                 <div className="bn-actions">
@@ -530,6 +602,7 @@ export default function TelnyxIntegration() {
                     </div>
                   ))}
                 </div>
+                {freeCredits === 0 && <p className="bn-hint">{numberPriceNote}</p>}
                 <button type="button" className="bn-back" onClick={() => setAvailable([])}>‹ Back</button>
               </div>
             )}
@@ -616,10 +689,13 @@ const CS_CSS = `
 .cs-num-top b{font-family:var(--font-display),-apple-system,sans-serif;font-size:22px;font-weight:700;letter-spacing:-.02em;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
 .cs-chip{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;background:#f4f4f5;font-size:12px;font-weight:650;color:#52525b}
 .cs-chip.green{background:#dcfce7;color:#15803d}
+.cs-chip.amber{background:#fef3c7;color:#92400e}
 .cs-num-meta{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:5px;font-size:13px;color:#71717a}
 .cs-num-meta span{display:inline-flex;align-items:center;gap:5px}
 .cs-ghost{height:34px;padding:0 14px;border:0;border-radius:999px;background:#f4f4f5;font:inherit;font-size:13px;font-weight:650;color:var(--ink);cursor:pointer;white-space:nowrap}
 .cs-ghost:hover{background:#ececef}
+.cs-ghost.danger{color:#b42318}
+.cs-ghost:disabled{opacity:.6;cursor:default}
 .cs-loc{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px;border-radius:16px;background:#f7f7f8}
 .cs-loc span{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:600;color:#71717a;white-space:nowrap}
 .cs-nums .cs-num .cs-loc select{flex:1;min-width:0;height:38px;padding:0 12px;border:0!important;border-radius:12px!important;background-color:var(--card,#fff)!important;font:inherit;font-size:13.5px;color:var(--ink);cursor:pointer}
