@@ -6,15 +6,16 @@ import { useCompanyUser, S, ToggleRow } from '../_shared'
 import { DEFAULT_ORDER_MESSAGES, isStaleOrderMessage, withCompletedFallbacks } from '@/lib/order-messages'
 import { resolveCartRecovery, fillCartMessage, CART_DELAYS, DEFAULT_CART_MESSAGE, type CartRecoverySettings } from '@/lib/cart-recovery-shared'
 
-// Placeholders: {name} first name, {full_name}, #{order} order number, {business}, {amount}, {total}.
+// Placeholders: {name} first name, {full_name}, #{order} order number, {business}, {amount}, {total}, {tracking}.
 // Defaults live in lib/order-messages.ts, shared with the order webhook.
 const STATUSES: { key: string; label: string; hint: string; default: string }[] = [
   { key: 'processing', label: 'Processing (paid)', hint: '{name} is the customer’s first name. Sent when an order is paid and being processed.', default: DEFAULT_ORDER_MESSAGES['processing'] },
   { key: 'failed', label: 'Failed payment', hint: 'Use {name} and #{order}. Sent when an order payment fails.', default: DEFAULT_ORDER_MESSAGES['failed'] },
   { key: 'cancelled', label: 'Cancelled', hint: 'Use {name} and #{order}. Sent when an order is cancelled.', default: DEFAULT_ORDER_MESSAGES['cancelled'] },
   { key: 'refunded', label: 'Refunded', hint: 'Use {amount} for the refunded amount, #{order} for the order.', default: DEFAULT_ORDER_MESSAGES['refunded'] },
-  { key: 'completed', label: 'Completed: shipped', hint: 'Sent when a shipped order is marked completed and you’ve already sent the customer tracking from Colvy.', default: DEFAULT_ORDER_MESSAGES['completed'] },
-  { key: 'completed_no_tracking', label: 'Completed: shipped, tracking not sent yet', hint: 'Sent when a shipped order is marked completed before you’ve sent tracking from Colvy.', default: DEFAULT_ORDER_MESSAGES['completed_no_tracking'] },
+  { key: 'completed', label: 'Completed: shipped', hint: 'Sent when a shipped order is marked completed and the customer gets tracking: you’ve already sent it from Colvy, or the store has it. Shopify keeps the tracking on the shipment, so its link is added at the end (“Track your parcel: …”), or where you put {tracking}.', default: DEFAULT_ORDER_MESSAGES['completed'] },
+  { key: 'completed_no_tracking', label: 'Completed: shipped, tracking not sent yet', hint: 'Sent when a shipped order is marked completed and there’s no tracking yet.', default: DEFAULT_ORDER_MESSAGES['completed_no_tracking'] },
+  { key: 'tracking_update', label: 'Tracking added later (Shopify)', hint: 'Sent once when tracking is added in Shopify after the “tracking not sent yet” message went out. {tracking} is the tracking link.', default: DEFAULT_ORDER_MESSAGES['tracking_update'] },
   { key: 'completed_pickup', label: 'Completed: picked up', hint: 'Sent when a click & collect order is marked completed (collected). In-store POS sales never get a message.', default: DEFAULT_ORDER_MESSAGES['completed_pickup'] },
   { key: 'on-hold', label: 'On hold', hint: 'Use {name} and #{order}. Sent when an order goes on hold.', default: DEFAULT_ORDER_MESSAGES['on-hold'] },
 ]
@@ -27,6 +28,7 @@ const preview = (t: string, business: string) => t
   .replace(/\{order\}/g, '124434')
   .replace(/\{amount\}/g, '$24.00')
   .replace(/\{total\}/g, '$124.00')
+  .replace(/\{tracking\}/g, 'https://auspost.com.au/mypost/track/details/TEST123')
 
 // Messages the DOA claim tool sends the customer when an agent resolves a
 // damaged-order claim from the inbox. These are separate from the status
@@ -114,7 +116,7 @@ export default function OrderAutomationSettings() {
         <>
           <div className="st-sec">
             <h2 style={S.h2}>Messages per status</h2>
-            <p style={{ ...S.hint, marginBottom: 14 }}>Placeholders: <code>{'{business}'}</code>, <code>{'{name}'}</code> (first name), <code>{'{full_name}'}</code>, <code>{'{order}'}</code>, <code>{'{amount}'}</code> (refund), <code>{'{total}'}</code>. Leave a field blank to send nothing for that status.</p>
+            <p style={{ ...S.hint, marginBottom: 14 }}>Placeholders: <code>{'{business}'}</code>, <code>{'{name}'}</code> (first name), <code>{'{full_name}'}</code>, <code>{'{order}'}</code>, <code>{'{amount}'}</code> (refund), <code>{'{total}'}</code>, <code>{'{tracking}'}</code> (the tracking link, from Shopify). Leave a field blank to send nothing for that status.</p>
             {STATUSES.map(st => (
               <div key={st.key} style={{ marginBottom: 16 }}>
                 <label style={S.label}>{st.label}</label>

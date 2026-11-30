@@ -14,6 +14,7 @@ import { insertResilient, updateResilient, loadLocations, matchOutletId, notifyN
 import { statusMeta } from '@/lib/orders'
 import { emitIntegrationEvent } from '@/lib/integration-events'
 import type { ShopifyService } from '@/lib/shopify-service'
+import { shopifyTrackingColumns } from '@/lib/shopify-tracking'
 
 const money = (set: any): number | null => { const n = parseFloat(set?.shopMoney?.amount); return Number.isFinite(n) ? n : null }
 const idOf = (gid: any): string | null => { const m = String(gid ?? '').match(/(\d+)$/); return m ? m[1] : null }
@@ -141,7 +142,7 @@ export async function upsertShopifyOrder(db: any, companyId: string, o: any, opt
   const src = sourceFields(companyId, o, cid)
   const ext = src.external_order_id
 
-  const { data: prev } = await db.from('orders').select('id, status, shipped_at, contact_id, metadata')
+  const { data: prev } = await db.from('orders').select('id, status, shipped_at, contact_id, metadata, tracking_number')
     .eq('company_id', companyId).eq('sales_channel', 'shopify').eq('external_order_id', ext).maybeSingle()
 
   let orderId: string
@@ -156,6 +157,9 @@ export async function upsertShopifyOrder(db: any, companyId: string, o: any, opt
     if (Number(pm.shopify?.refunded || 0) !== refundedNow || (shopNow && !pm.shopify?.shop)) {
       patch.metadata = { ...pm, shopify: { ...(pm.shopify || {}), shop: shopNow, refunded: refundedNow } }
     }
+    // Shopify's tracking, where the order has none yet (never over what the team set).
+    const track = shopifyTrackingColumns(o)
+    if (track && !prev.tracking_number) Object.assign(patch, track)
     if (o.cancelledAt) {
       if (prev.status !== 'cancelled') patch.status = 'cancelled'
     } else if (refunded) {
@@ -187,6 +191,7 @@ export async function upsertShopifyOrder(db: any, companyId: string, o: any, opt
       fulfilment_status: ful === 'FULFILLED' ? 'fulfilled' : 'unfulfilled',
       flagged: mapPayment(o) === 'failed' || ful === 'ON_HOLD',
       ...(st === 'shipped' ? { shipped_at: new Date().toISOString() } : {}),
+      ...(shopifyTrackingColumns(o) || {}),
       metadata: { shopify: { shop: opts.shop || opts.svc?.shop || null, status_url: o.statusPageUrl || null, test: !!o.test, refunded: parseFloat(o.totalRefundedSet?.shopMoney?.amount) || 0 } },
     }], 'id')
     if (!ins[0]?.id) return null

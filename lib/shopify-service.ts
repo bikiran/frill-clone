@@ -64,6 +64,7 @@ export const orderFields = (lines = 20) => `
   shippingAddress { ${ADDRESS} }
   billingAddress { ${ADDRESS} }
   shippingLines(first: 3) { nodes { title code } }
+  fulfillments(first: 3) { status createdAt trackingInfo(first: 3) { company number url } }
   lineItems(first: ${lines}) {
     pageInfo { hasNextPage }
     nodes {

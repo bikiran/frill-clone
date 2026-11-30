@@ -611,6 +611,8 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
     .replace(/\{order\}/g, String(order.number || order.id))
     .replace(/\{amount\}/g, refundedAmount)
     .replace(/\{total\}/g, `$${order.total}`)
+    // The tracking link comes from Shopify; a WooCommerce order has none to fill in.
+    .replace(/[ \t]*\{tracking\}/g, '')
 
   // Completed orders can include a Google review reminder, unless this customer
   // has already left a Google review. It is part of the Completed message (one
