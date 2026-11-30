@@ -58,6 +58,7 @@ export type ActivityType =
   | 'phone_number_removed'
   | 'phone_number_cancelled'
   | 'phone_number_kept'
+  | 'workspace_reopened'
   | 'powers_settings_updated'
   | 'powers_coins_adjusted'
 

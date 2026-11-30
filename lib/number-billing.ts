@@ -18,6 +18,15 @@
 //   foldNumberIntoPlan    the Business number plan started and includes a
 //                         number: one they already pay A$15 for becomes it, and
 //                         its own subscription ends with the month it's paid for
+//   endNumberBillingForClosure / resumeNumberBillingOnReopen
+//                         the owner deleted their account: each number's own
+//                         subscription ends with the month paid for (no more
+//                         charges), and starts again if the workspace is
+//                         reopened within its 30 days (lib/workspace-reopen)
+//   releaseNumbersAtErase the 30 days are up (lib/account-deletion purge): the
+//                         numbers are released and any billing left is stopped.
+//                         Until then a closed workspace's numbers are held, so
+//                         reopening it keeps them (numberSubscriptionEnded)
 //
 // Server only.
 
@@ -175,7 +184,7 @@ export type EndedDeps = {
  * released here. Ended any other way (payments failed): the Colvy team is
  * told and the number stays, to be sorted out with the business.
  */
-export async function numberSubscriptionEnded(db: any, sub: any, deps: EndedDeps = {}): Promise<'released' | 'included' | 'flagged' | 'unknown' | 'error'> {
+export async function numberSubscriptionEnded(db: any, sub: any, deps: EndedDeps = {}): Promise<'released' | 'included' | 'flagged' | 'held' | 'unknown' | 'error'> {
   const alert = deps.alert || alertColvyTeamOncePerDay
   const companyId = String(sub?.metadata?.companyId || '')
   if (!companyId || !sub?.id) return 'unknown'
@@ -187,6 +196,10 @@ export async function numberSubscriptionEnded(db: any, sub: any, deps: EndedDeps
     if (!found) return 'unknown'
     const { data: co } = await db.from('companies').select('name').eq('id', companyId).maybeSingle()
     const who = co?.name || 'A business'
+    // The workspace was closed (its owner deleted their account): the number is
+    // held until the workspace is erased (releaseNumbersAtErase), so reopening
+    // it within the 30 days keeps its number.
+    if (await isClosedWorkspace(db, companyId)) return 'held'
     const reason = String(sub.cancellation_details?.reason || '')
     if (reason && reason !== 'cancellation_requested') {
       await alert(db, {
@@ -236,4 +249,119 @@ export async function foldNumberIntoPlan(db: any, stripe: any, companyId: string
     return { phoneNumber: s.phoneNumber, subscriptionId: s.subscriptionId }
   }
   return null
+}
+
+// ── A closed workspace (its owner deleted their account) ─────────────────────
+
+const LIVE_SUB = ['active', 'trialing', 'past_due', 'unpaid']
+/** Marks a number subscription set to end because its workspace was closed (undone on reopen). */
+export const CLOSED_MARK = 'account_deleted'
+
+async function isClosedWorkspace(db: any, companyId: string): Promise<boolean> {
+  try {
+    const { data, error } = await db.from('companies').select('closed_at').eq('id', companyId).maybeSingle()
+    return !error && !!data?.closed_at
+  } catch { return false }
+}
+
+export type ClosureResult = { phoneNumber: string; subscriptionId: string; result: 'ends' | 'already-ending' | 'ended' | 'included' | 'error'; periodEnd?: string | null; error?: string }
+
+/**
+ * The owner deleted their account: each number's own subscription ends with
+ * the month it's paid for, so nothing more is charged. Marked, so reopening
+ * the workspace starts exactly these again (not one the business cancelled
+ * itself). Safe to run again.
+ */
+export async function endNumberBillingForClosure(db: any, stripe: any | null, companyId: string): Promise<ClosureResult[]> {
+  const out: ClosureResult[] = []
+  for (const s of await numberSubscriptions(db, companyId)) {
+    const base = { phoneNumber: s.phoneNumber, subscriptionId: s.subscriptionId }
+    if (!stripe) { out.push({ ...base, result: 'error', error: 'billing isn’t configured' }); continue }
+    try {
+      const sub = await stripe.subscriptions.retrieve(s.subscriptionId)
+      if (sub?.metadata?.included_in_plan) { out.push({ ...base, result: 'included' }); continue }
+      if (!LIVE_SUB.includes(String(sub?.status))) { out.push({ ...base, result: 'ended' }); continue }
+      if (sub.cancel_at_period_end) { out.push({ ...base, result: 'already-ending', periodEnd: periodEndOf(sub) }); continue }
+      await stripe.subscriptions.update(s.subscriptionId, { cancel_at_period_end: true, metadata: { ...(sub.metadata || {}), ended_by: CLOSED_MARK } })
+      out.push({ ...base, result: 'ends', periodEnd: periodEndOf(sub) })
+    } catch (e: any) { out.push({ ...base, result: 'error', error: e?.message || 'Stripe error' }) }
+  }
+  return out
+}
+
+export type ReopenBilling = { phoneNumber: string; billing: 'resumed' | 'renewing' | 'ending' | 'ended' | 'included' | 'none' | 'unknown' }
+
+/**
+ * The workspace is reopened: the number subscriptions its closure set to end
+ * carry on again. Reports each number's billing, so the Colvy team knows of
+ * one whose subscription already ended (it's still theirs, unbilled).
+ */
+export async function resumeNumberBillingOnReopen(db: any, stripe: any | null, companyId: string): Promise<ReopenBilling[]> {
+  const subs = await numberSubscriptions(db, companyId)
+  const { data: rows } = await db.from('phone_numbers').select('*').eq('company_id', companyId)
+  const out: ReopenBilling[] = []
+  for (const r of (rows || []).filter(live)) {
+    const s = subs.find(x => sameNumber(x.phoneNumber, r.phone_number))
+    if (!s) { out.push({ phoneNumber: r.phone_number, billing: 'none' }); continue }
+    if (!stripe) { out.push({ phoneNumber: r.phone_number, billing: 'unknown' }); continue }
+    try {
+      const sub = await stripe.subscriptions.retrieve(s.subscriptionId)
+      if (sub?.metadata?.included_in_plan) { out.push({ phoneNumber: r.phone_number, billing: 'included' }); continue }
+      if (!LIVE_SUB.includes(String(sub?.status))) { out.push({ phoneNumber: r.phone_number, billing: 'ended' }); continue }
+      if (sub.cancel_at_period_end && sub.metadata?.ended_by === CLOSED_MARK) {
+        // Stripe drops a metadata key set to ''.
+        await stripe.subscriptions.update(s.subscriptionId, { cancel_at_period_end: false, metadata: { ended_by: '' } })
+        out.push({ phoneNumber: r.phone_number, billing: 'resumed' }); continue
+      }
+      out.push({ phoneNumber: r.phone_number, billing: sub.cancel_at_period_end ? 'ending' : 'renewing' })
+    } catch { out.push({ phoneNumber: r.phone_number, billing: 'unknown' }) }
+  }
+  return out
+}
+
+export type EraseDeps = EndedDeps & { stripe?: any | null }
+
+/**
+ * The closed workspace's 30 days are up: release its numbers (Twilio; another
+ * carrier's are flagged to the Colvy team to release) and stop any number
+ * billing still running. False when a number couldn't be released: the Colvy
+ * team is told, and the erase waits for the next run, so the number isn't
+ * lost track of while still costing money.
+ */
+export async function releaseNumbersAtErase(db: any, companyId: string, deps: EraseDeps = {}): Promise<{ ok: boolean; released: string[]; flagged: string[]; stopped: string[] }> {
+  const alert = deps.alert || alertColvyTeamOncePerDay
+  const out = { ok: true, released: [] as string[], flagged: [] as string[], stopped: [] as string[] }
+  const { data: co } = await db.from('companies').select('name').eq('id', companyId).maybeSingle()
+  const who = co?.name || 'A closed workspace'
+  const subs = await numberSubscriptions(db, companyId)
+  const { data: rows } = await db.from('phone_numbers').select('*').eq('company_id', companyId)
+  for (const r of (rows || []).filter(live)) {
+    const provider = String(r.provider || 'twilio')
+    if (provider !== 'twilio') {
+      await alert(db, { key: `alert:erase-release:${r.id}`, subject: 'Release a closed workspace’s number', message: `${who} was erased (its owner deleted their account). Release ${r.phone_number} with ${provider}.` })
+      out.flagged.push(r.phone_number); continue
+    }
+    try {
+      const sid = r.twilio_sid || (deps.twilio?.getPhoneNumberSid ? await deps.twilio.getPhoneNumberSid(r.phone_number) : null)
+      if (!deps.twilio || !sid) throw new Error(deps.twilio ? 'not found in Twilio' : 'Twilio isn’t configured')
+      await deps.twilio.releaseNumber(String(sid))
+      out.released.push(r.phone_number)
+      try { await db.from('phone_numbers').update({ status: 'released', is_primary: false, updated_at: new Date().toISOString() }).eq('id', r.id) } catch {}
+    } catch (e: any) {
+      if (/not found|20404/i.test(String(e?.message || '')) && r.twilio_sid) { out.released.push(r.phone_number); continue }   // already gone from Twilio
+      await alert(db, { key: `alert:erase-release:${r.id}`, subject: 'Release a closed workspace’s number', message: `${who} is due to be erased (its owner deleted their account), but ${r.phone_number} couldn’t be released (${e?.message || 'error'}). Release it in Twilio; the erase waits until it’s gone.` })
+      out.ok = false
+    }
+  }
+  for (const s of subs) {
+    if (!deps.stripe) break
+    try {
+      const sub = await deps.stripe.subscriptions.retrieve(s.subscriptionId)
+      if (LIVE_SUB.includes(String(sub?.status))) { await deps.stripe.subscriptions.cancel(s.subscriptionId); out.stopped.push(s.phoneNumber) }
+    } catch (e: any) {
+      await alert(db, { key: `alert:erase-billing:${s.subscriptionId}`, subject: 'Stop a closed workspace’s number billing', message: `${who} is due to be erased, but the subscription for ${s.phoneNumber} (${s.subscriptionId}) couldn’t be cancelled (${e?.message || 'error'}). Cancel it in Stripe.` })
+      out.ok = false
+    }
+  }
+  return out
 }
