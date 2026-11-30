@@ -2789,6 +2789,8 @@ function CompaniesPage() {
   const [editErr, setEditErr] = useState('')
   // Assigning an existing (already-purchased) Twilio number to this company.
   const [assignNum, setAssignNum] = useState('')
+  // Assign as a stand-in for one of the company's numbers ("Replaces"): /api/admin/assign-number replaces.
+  const [replaceNum, setReplaceNum] = useState('')
   const [assigning, setAssigning] = useState(false)
   const [assignMsg, setAssignMsg] = useState('')
   // The company's currently-assigned numbers, shown in the drawer so the admin
@@ -2816,12 +2818,14 @@ function CompaniesPage() {
       const res = await fetch('/api/admin/assign-number', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session?.access_token}` },
-        body: JSON.stringify({ companyId: editCo.id, phoneNumber: assignNum.trim(), makePrimary: true }),
+        body: JSON.stringify({ companyId: editCo.id, phoneNumber: assignNum.trim(), makePrimary: true, ...(replaceNum ? { replaces: replaceNum } : {}) }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Could not assign number')
-      setAssignMsg(`✓ ${data.phoneNumber} assigned and routed to Twilio.`)
-      setAssignNum('')
+      setAssignMsg(data.replaced
+        ? `✓ ${data.phoneNumber} now replaces ${data.replaced}: calls, texts, outlet and call settings moved, and calls go out from it. Release ${data.replaced} in Twilio once you’ve checked the new one works.`
+        : `✓ ${data.phoneNumber} assigned and routed to Twilio.`)
+      setAssignNum(''); setReplaceNum('')
       // Reflect the carrier switch the endpoint performed.
       setForm((f: any) => ({ ...f, number_provider: 'twilio' }))
       setCompanies(prev => prev.map(c => c.id === editCo.id ? { ...c, number_provider: 'twilio', sms_provider: 'twilio', voice_provider: 'twilio' } : c))
@@ -2830,7 +2834,7 @@ function CompaniesPage() {
   }
 
   const openEdit = (co: any) => {
-    setAssignNum(''); setAssignMsg(''); setCoNumbers([]); loadCoNumbers(co.id)
+    setAssignNum(''); setReplaceNum(''); setAssignMsg(''); setCoNumbers([]); loadCoNumbers(co.id)
     setEditErr('')
     setForm({
       name: co.name || '', slug: co.slug || '', plan: co.plan || 'free',
@@ -3115,6 +3119,19 @@ function CompaniesPage() {
                   {assigning ? 'Assigning…' : 'Assign'}
                 </button>
               </div>
+              {/* Swapping a number (sold the wrong area's): the new one takes
+                  over the old one's outlet, call settings, price and calls out. */}
+              {coNumbers.some((x: any) => x.status !== 'released') && (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
+                  <span style={{ fontSize: 12, color: 'var(--sa-muted)', whiteSpace: 'nowrap' }}>Replaces</span>
+                  <select value={replaceNum} onChange={e => setReplaceNum(e.target.value)} style={{ ...paInput, marginBottom: 0, flex: 1 }}>
+                    <option value="">Nothing (add it as another number)</option>
+                    {coNumbers.filter((x: any) => x.status !== 'released').map((x: any) => (
+                      <option key={x.phone_number} value={x.phone_number}>{x.phone_number}{x.is_primary ? ' (primary)' : ''}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <p style={{ fontSize: 11.5, margin: '6px 0 4px', color: assignMsg.startsWith('✕') ? '#dc2626' : assignMsg.startsWith('✓') ? '#059669' : 'var(--sa-muted)' }}>
                 {assignMsg || 'The number must already exist in Colvy’s platform Twilio account. It becomes this company’s primary number and routes calls + SMS to them.'}
               </p>
