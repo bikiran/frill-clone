@@ -166,5 +166,39 @@ console.log('Reusing a contact, and refusing')
   ok(!out.ok && out.status === 503 && none.tables.messages.length === 0, 'without Colvy’s workspace nothing is written, and they’re told to email instead')
 }
 
+console.log('Finding Colvy’s own workspace')
+{
+  const { COLVY_CONTACT } = await import('../lib/colvy-contact.ts')
+  const user = { id: 'u-9', email: 'steph@example.test', name: 'Steph' }
+  const quiet = console.error; console.error = () => {}
+
+  // Not at the support address, but it holds Colvy's public number (where
+  // texts to Colvy already land): messages go there, instead of "email us".
+  chatLib.resetColvyWorkspaceCache()
+  const team = fakeDb({ companies: [{ id: 'team-co', slug: 'colvy-team', name: 'Colvy' }], phone_numbers: [{ company_id: 'team-co', phone_number: COLVY_CONTACT.phoneE164, status: 'active' }], colvy_chats: [], contacts: [], conversations: [], messages: [] })
+  ok((await chatLib.colvyWorkspace(team))?.id === 'team-co', 'found by Colvy’s public number when no company has the support address')
+  const chat = await chatLib.ensureChat(team, user)
+  const sent = await chatLib.sendToColvy(team, { user, chat, text: 'Can you swap my number?' }, alerts())
+  ok(sent.ok && team.tables.conversations[0]?.company_id === 'team-co', 'and a message to Colvy lands there')
+
+  chatLib.resetColvyWorkspaceCache()
+  const released = fakeDb({ companies: [{ id: 'old-co', slug: 'someone', name: 'Someone' }], phone_numbers: [{ company_id: 'old-co', phone_number: COLVY_CONTACT.phoneE164, status: 'released' }] })
+  ok(await chatLib.colvyWorkspace(released) === null, 'a released hold on the number doesn’t count')
+
+  chatLib.resetColvyWorkspaceCache()
+  const twice = fakeDb({ companies: [{ id: 'colvy-a', slug: 'colvy', name: 'Colvy' }, { id: 'colvy-b', slug: 'colvy', name: 'Colvy copy' }] })
+  ok((await chatLib.colvyWorkspace(twice))?.id === 'colvy-a', 'two companies at the support address still finds one (a duplicate used to read as none)')
+
+  // A miss is only remembered briefly: once the workspace is there, chat comes back.
+  chatLib.resetColvyWorkspaceCache()
+  const later = fakeDb({ companies: [] })
+  ok(await chatLib.colvyWorkspace(later) === null, 'none yet')
+  later.tables.companies.push({ id: 'colvy-co', slug: 'colvy', name: 'Colvy' })
+  const realNow = Date.now
+  Date.now = () => realNow() + 31_000
+  try { ok((await chatLib.colvyWorkspace(later))?.id === 'colvy-co', 'found again within a minute, not after five') } finally { Date.now = realNow }
+  console.error = quiet
+}
+
 if (failures) { console.log(`\n${failures} failed`); process.exit(1) }
 console.log('\nall passed')
