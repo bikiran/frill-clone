@@ -512,6 +512,10 @@ export async function POST(req: NextRequest) {
           const { platformTwilio } = await import('@/lib/twilio-platform')
           const ended = await numberSubscriptionEnded(supabase, sub, { twilio: platformTwilio() })
           console.log('[stripe webhook] number subscription ended', sub.id, ended)
+          // Super Admin → Subscriptions lists the owner's row, which "Sync from
+          // Stripe" can fill with a number's subscription: show it ended there
+          // too. Only the status: it isn't a plan, so the plan stays as it is.
+          try { await (supabase as any).from('subscriptions').update({ status: 'canceled' }).eq('stripe_subscription_id', sub.id) } catch {}
           break
         }
         // Which plan ended, read before the row is reset below.

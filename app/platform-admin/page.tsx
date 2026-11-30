@@ -2797,6 +2797,46 @@ function CompaniesPage() {
   // can see what's on file (the assign box above is an action input, not state).
   const [coNumbers, setCoNumbers] = useState<any[]>([])
   const [coNumbersLoading, setCoNumbersLoading] = useState(false)
+  // A workspace closed by its owner deleting their account: reopen it
+  // (/api/admin/reopen-workspace, lib/workspace-reopen).
+  const [closedInfo, setClosedInfo] = useState<any>(null)
+  const [reopenEmail, setReopenEmail] = useState('')
+  const [reopening, setReopening] = useState(false)
+  const [reopenMsg, setReopenMsg] = useState<{ ok: boolean; text: string; link?: string } | null>(null)
+
+  const loadClosed = async (companyId: string) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const res = await fetch(`/api/admin/reopen-workspace?companyId=${companyId}`, { headers: { 'Authorization': `Bearer ${session?.access_token}` } })
+      const data = await res.json().catch(() => ({}))
+      setClosedInfo(data.closed || null)
+      if (data.closed?.ownerEmail) setReopenEmail(data.closed.ownerEmail)
+    } catch { setClosedInfo(null) }
+  }
+
+  const reopenCompany = async () => {
+    if (!editCo || !reopenEmail.trim()) return
+    setReopening(true); setReopenMsg(null)
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const res = await fetch('/api/admin/reopen-workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session?.access_token}` },
+        body: JSON.stringify({ companyId: editCo.id, email: reopenEmail.trim() }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Couldn’t reopen it')
+      const billing = (data.numbers || []).map((n: any) => `${n.phoneNumber}: ${n.billing === 'resumed' ? 'billing carries on' : n.billing === 'renewing' ? 'billing carries on' : n.billing === 'ended' ? 'its subscription already ended (not billed now)' : n.billing === 'ending' ? 'set to end (cancelled before)' : n.billing === 'included' ? 'included in their plan' : n.billing === 'none' ? 'no charge of its own' : 'billing unknown'}`).join('; ')
+      setReopenMsg({
+        ok: true,
+        text: `✓ Reopened. ${data.emailed ? `An email went to ${data.email} to set up a login.` : `The email couldn’t be sent: share this link with ${data.email}.`} When they accept, they’re the owner again.${data.restored ? ` ${data.restored} teammate${data.restored === 1 ? '' : 's'} restored.` : ''}${billing ? ` Numbers: ${billing}.` : ''}`,
+        link: data.inviteLink,
+      })
+      setClosedInfo(null)
+      setCompanies(prev => prev.map(c => c.id === editCo.id ? { ...c, closed_at: null, purge_after: null, closed_reason: null } : c))
+      setEditCo((c: any) => c ? { ...c, closed_at: null, purge_after: null, closed_reason: null } : c)
+    } catch (e: any) { setReopenMsg({ ok: false, text: `✕ ${e.message}` }) } finally { setReopening(false) }
+  }
 
   const loadCoNumbers = async (companyId: string) => {
     setCoNumbersLoading(true)
@@ -2835,6 +2875,8 @@ function CompaniesPage() {
 
   const openEdit = (co: any) => {
     setAssignNum(''); setReplaceNum(''); setAssignMsg(''); setCoNumbers([]); loadCoNumbers(co.id)
+    setClosedInfo(null); setReopenEmail(''); setReopenMsg(null)
+    if (co.closed_at) loadClosed(co.id)
     setEditErr('')
     setForm({
       name: co.name || '', slug: co.slug || '', plan: co.plan || 'free',
@@ -3019,7 +3061,10 @@ function CompaniesPage() {
                       <p onClick={() => setDetailCo(co)} title="Open business detail" style={{ fontSize: 13, fontWeight: 600, color: 'var(--sa-text)', cursor: 'pointer' }}
                         onMouseEnter={e => (e.currentTarget.style.color = '#ff7a6b')}
                         onMouseLeave={e => (e.currentTarget.style.color = 'var(--sa-text)')}>{co.name}</p>
-                      <p style={{ fontSize: 11, color: 'var(--sa-muted)' }}>{co.industry || 'No industry'}</p>
+                      <p style={{ fontSize: 11, color: 'var(--sa-muted)' }}>
+                        {co.industry || 'No industry'}
+                        {co.closed_at && <span title={`Closed ${new Date(co.closed_at).toLocaleDateString()} (${co.closed_reason || 'closed'}). Open Edit to reopen it.`} style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 20, background: '#fee2e2', color: '#b91c1c' }}>CLOSED</span>}
+                      </p>
                     </div>
                   </div>
                 </td>
@@ -3059,6 +3104,32 @@ function CompaniesPage() {
             </div>
             <div style={{ padding: 22 }}>
               {editErr && <div style={{ padding: '9px 12px', borderRadius: 9, background: '#fee2e2', color: '#dc2626', fontSize: 12.5, marginBottom: 14 }}>{editErr}</div>}
+
+              {/* Closed by its owner deleting their account: reopen it within the 30 days. */}
+              {editCo.closed_at && (
+                <div style={{ padding: '14px 14px 12px', borderRadius: 12, border: '1px solid #fecaca', background: '#fef2f2', marginBottom: 18 }}>
+                  <p style={{ margin: 0, fontSize: 13, fontWeight: 800, color: '#991b1b' }}>Closed {new Date(editCo.closed_at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                  <p style={{ margin: '4px 0 10px', fontSize: 12, color: '#7f1d1d', lineHeight: 1.5 }}>
+                    {editCo.closed_reason === 'owner deleted account' ? 'The owner deleted their account.' : (editCo.closed_reason || 'This workspace is closed.')}{' '}
+                    Nobody can sign in and its numbers don’t take calls or texts. Everything is kept{editCo.purge_after ? ` until ${new Date(editCo.purge_after).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}, then erased.
+                    {closedInfo?.members ? ` ${closedInfo.members} teammate${closedInfo.members === 1 ? '' : 's'} will be restored.` : ''}
+                  </p>
+                  <label style={{ ...paLabel, marginTop: 0 }}>Owner’s email (they’ll get a link to set up a new login)</label>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input value={reopenEmail} onChange={e => setReopenEmail(e.target.value)} placeholder="owner@business.com" style={{ ...paInput, marginBottom: 0 }} />
+                    <button onClick={reopenCompany} disabled={reopening || !reopenEmail.trim()}
+                      style={{ padding: '8px 14px', borderRadius: 9, border: 'none', background: '#ff7a6b', color: '#fff', fontSize: 12.5, fontWeight: 700, cursor: reopening ? 'default' : 'pointer', whiteSpace: 'nowrap', opacity: reopening || !reopenEmail.trim() ? 0.6 : 1 }}>
+                      {reopening ? 'Reopening…' : 'Reopen workspace'}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {reopenMsg && (
+                <div style={{ padding: '10px 12px', borderRadius: 9, background: reopenMsg.ok ? '#ecfdf5' : '#fee2e2', color: reopenMsg.ok ? '#065f46' : '#dc2626', fontSize: 12.5, marginBottom: 14, lineHeight: 1.5 }}>
+                  {reopenMsg.text}
+                  {reopenMsg.link && <input readOnly value={reopenMsg.link} onFocus={e => e.currentTarget.select()} style={{ ...paInput, marginTop: 8, marginBottom: 0, fontSize: 11 }} />}
+                </div>
+              )}
 
               {paField('Company name', form.name, v => setForm({ ...form, name: v }))}
               {paField('Slug (subdomain)', form.slug, v => setForm({ ...form, slug: v }), 'company', `Board URL: ${form.slug || '…'}.colvy.com`)}

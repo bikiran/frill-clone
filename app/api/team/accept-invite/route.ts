@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { createHash } from 'crypto'
 import { emailPattern, sameEmail, type TeamRow } from '@/lib/team-management'
+import { claimReopenedOwnership } from '@/lib/workspace-reopen'
 
 export const dynamic = 'force-dynamic'
 
@@ -82,6 +83,8 @@ export async function POST(req: NextRequest) {
       .update({ status: 'active', user_id: userId, joined_at: new Date().toISOString(), invite_token_hash: null })
       .eq('id', invite.id)
     if (updateErr) return NextResponse.json({ error: updateErr.message }, { status: 500 })
+    // The owner's invite from reopening their closed workspace: owner again.
+    try { await claimReopenedOwnership(admin, invite, userId) } catch {}
 
     return NextResponse.json({ ok: true })
   } catch (e: any) {

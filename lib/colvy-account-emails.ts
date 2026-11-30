@@ -99,6 +99,29 @@ export function teamInviteEmail(o: { companyName: string; inviterName: string; r
   return { subject: `Join ${o.companyName}'s team on Colvy`, html, text }
 }
 
+// ── A closed workspace reopened (lib/workspace-reopen) ──────────────────────
+
+/** To the owner of a workspace the Colvy team reopened after they deleted their account: set up a login. */
+export function workspaceReopenedEmail(o: { companyName: string; inviteLink: string; email: string; numbers?: string[] }): Mail {
+  const facts: [string, string][] = [['Workspace', o.companyName], ['Your role', 'Owner']]
+  if (o.numbers?.length) facts.push([o.numbers.length > 1 ? 'Your numbers' : 'Your number', o.numbers.join(', ')])
+  const { html, text } = colvyEmail({
+    preheader: `${o.companyName} is open again on Colvy. Set up your login to pick up where you left off.`,
+    pill: { tone: 'accent', text: 'Your workspace is back' },
+    title: `${o.companyName} is open again`,
+    intro: [
+      'Hi there,',
+      `The Colvy team has reopened **${o.companyName}** for you. Your conversations, contacts, settings and number are all just as you left them.`,
+      'Your old login was removed when the account was deleted, so set up a new one to get back in.',
+    ],
+    blocks: [{ type: 'facts', rows: facts }],
+    cta: { label: 'Set up my login', url: o.inviteLink },
+    more: [{ type: 'link', url: o.inviteLink }],
+    secondary: `This was sent to ${o.email}. If you didn’t ask for your workspace back, you can ignore this email, or reply and we’ll close it again.`,
+  })
+  return { subject: `${o.companyName} is open again on Colvy`, html, text }
+}
+
 // ── Trial reminders (app/api/cron/trial-nudges) ─────────────────────────────
 
 export type TrialNudgeKind = 't_minus_3' | 't_zero' | 't_plus_3'

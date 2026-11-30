@@ -5,12 +5,19 @@
 //     and memberships of other workspaces.
 //   • A workspace they OWN is closed: every member is set to 'removed' (so
 //     nobody can open it), its numbers stop routing (lib/inbound-company), its
-//     subscription is cancelled, and it's marked to be purged in 30 days.
+//     subscription is cancelled, each number's own subscription ends with the
+//     month it's paid for (lib/number-billing), and it's marked to be purged
+//     in 30 days. Until then its numbers are held, so the Colvy team can
+//     reopen it (lib/workspace-reopen) with everything, numbers included.
 //   • purgeClosedCompanies() erases a closed workspace's data once its 30 days
-//     are up. Tax invoices, credit notes and billing ledgers are kept (legal
+//     are up, after releasing its numbers and stopping any billing left.
+//     Tax invoices, credit notes and billing ledgers are kept (legal
 //     retention); so are platform-wide tables.
+//   • stopClosedWorkspaceBilling() catches up workspaces closed before
+//     numbers' billing was ended on closing (daily, with the purge).
 
 import { deleteAnalyticsPerson } from '@/lib/analytics-server'
+import { endNumberBillingForClosure, releaseNumbersAtErase, type EraseDeps } from '@/lib/number-billing'
 
 export const PURGE_AFTER_DAYS = 30
 
@@ -54,10 +61,16 @@ async function stripeClient(): Promise<any | null> {
 }
 
 /** Delete a user's account (see top of file). Returns what was done. */
-export async function deleteAccount(db: any, user: { id: string; email?: string | null }, accessToken?: string) {
+export async function deleteAccount(db: any, user: { id: string; email?: string | null }, accessToken?: string, deps: { stripe?: any | null } = {}) {
   const now = new Date()
   const purgeAfter = new Date(now.getTime() + PURGE_AFTER_DAYS * 86400000).toISOString()
-  const meta: any = { closed: [], left: [], subscriptions: [] }
+  const meta: any = { closed: [], left: [], subscriptions: [], numbers: [] }
+  let stripeLoaded = false, stripeCache: any = null
+  const stripe = async () => {
+    if ('stripe' in deps) return deps.stripe
+    if (!stripeLoaded) { stripeCache = await stripeClient(); stripeLoaded = true }
+    return stripeCache
+  }
 
   // Workspaces they own: close them.
   const { data: owned } = await db.from('companies').select('id, name').eq('owner_id', user.id)
@@ -68,15 +81,25 @@ export async function deleteAccount(db: any, user: { id: string; email?: string 
     try { await db.from('team_members').update({ status: 'removed' }).eq('company_id', c.id) } catch {}
     const { error } = await db.from('companies').update({ closed_at: now.toISOString(), purge_after: purgeAfter, closed_reason: 'owner deleted account' }).eq('id', c.id)
     if (error) throw new Error(`Couldn't close the workspace: ${error.message}`)
+    // Its numbers: nothing more is charged for them (each ends with the month
+    // paid for), and they're held until the erase.
+    try {
+      for (const n of await endNumberBillingForClosure(db, await stripe(), c.id)) meta.numbers.push({ company_id: c.id, ...n })
+    } catch (e: any) { meta.numbers.push({ company_id: c.id, result: 'error', error: e?.message || 'failed' }) }
   }
 
   // Their subscription(s): cancel, so billing stops.
   try {
     const { data: subs } = await db.from('subscriptions').select('stripe_subscription_id').eq('user_id', user.id)
-    const stripe = (subs || []).some((s: any) => s.stripe_subscription_id) ? await stripeClient() : null
+    const client = (subs || []).some((s: any) => s.stripe_subscription_id) ? await stripe() : null
+    const done = new Set(meta.numbers.map((n: any) => n.subscriptionId).filter(Boolean))
     for (const s of subs || []) {
       if (!s.stripe_subscription_id) continue
-      try { await stripe?.subscriptions.cancel(s.stripe_subscription_id); meta.subscriptions.push(s.stripe_subscription_id) } catch (e: any) { meta.subscriptions.push(`${s.stripe_subscription_id}: ${e?.message || 'cancel failed'}`) }
+      // A number's subscription that Sync from Stripe put in this row: already
+      // ending with its month, above; held so the workspace can be reopened.
+      if (done.has(String(s.stripe_subscription_id))) continue
+      if (!client) { meta.subscriptions.push(`${s.stripe_subscription_id}: not cancelled (billing isn’t configured)`); continue }
+      try { await client.subscriptions.cancel(s.stripe_subscription_id); meta.subscriptions.push(s.stripe_subscription_id) } catch (e: any) { meta.subscriptions.push(`${s.stripe_subscription_id}: ${e?.message || 'cancel failed'}`) }
     }
   } catch {}
 
@@ -124,13 +147,28 @@ export async function deleteAccount(db: any, user: { id: string; email?: string 
   return { closedWorkspaces: (owned || []).map((c: any) => c.name || c.id), purgeAfter: ownedIds.length ? purgeAfter : null }
 }
 
+async function eraseDeps(deps?: EraseDeps): Promise<EraseDeps> {
+  if (deps) return deps
+  let twilio: any = null
+  try { const { platformTwilio } = await import('@/lib/twilio-platform'); twilio = platformTwilio() } catch {}
+  return { stripe: await stripeClient(), twilio }
+}
+
 /** Erase closed workspaces whose 30 days are up. */
-export async function purgeClosedCompanies(db: any, limit = 5) {
+export async function purgeClosedCompanies(db: any, limit = 5, deps?: EraseDeps) {
   const { data: due } = await db.from('companies').select('id')
     .not('closed_at', 'is', null).lte('purge_after', new Date().toISOString()).limit(limit)
   const purged: string[] = []
+  const d = (due || []).length ? await eraseDeps(deps) : {}
   for (const c of due || []) {
     const id = c.id
+    // Its numbers first: released and no longer billed. One that couldn't be
+    // released holds the erase back (the Colvy team is told), so it isn't
+    // forgotten while it still costs money.
+    try {
+      const r = await releaseNumbersAtErase(db, id, d)
+      if (!r.ok) { console.error('[purge] numbers not released yet, erase waits', id); continue }
+    } catch (e: any) { console.error('[purge] number release failed, erase waits', id, e?.message || e); continue }
     for (let pass = 0; pass < 3; pass++) {
       for (const t of COMPANY_TABLES) { try { await db.from(t).delete().eq('company_id', id) } catch {} }
     }
@@ -143,4 +181,25 @@ export async function purgeClosedCompanies(db: any, limit = 5) {
     }
   }
   return purged
+}
+
+/**
+ * Workspaces closed before numbers' billing was ended on closing (or where
+ * Stripe didn't answer then): end it now, with the month paid for. Run daily
+ * with the purge; a workspace already done is left as it is.
+ */
+export async function stopClosedWorkspaceBilling(db: any, deps: { stripe?: any | null } = {}): Promise<{ companies: number; ending: string[]; errors: string[] }> {
+  const out = { companies: 0, ending: [] as string[], errors: [] as string[] }
+  const { data: closed } = await db.from('companies').select('id, purge_after')
+    .not('closed_at', 'is', null).gt('purge_after', new Date().toISOString()).limit(200)
+  if (!closed?.length) return out
+  const stripe = 'stripe' in deps ? deps.stripe : await stripeClient()
+  for (const c of closed) {
+    out.companies++
+    for (const n of await endNumberBillingForClosure(db, stripe, c.id).catch(() => [] as any[])) {
+      if (n.result === 'ends') out.ending.push(n.phoneNumber)
+      if (n.result === 'error') out.errors.push(`${n.phoneNumber}: ${n.error}`)
+    }
+  }
+  return out
 }
