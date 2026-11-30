@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
       line_items: [{
         price_data: {
           currency: 'aud',
-          product_data: { name: 'Colvy Business Number', description: 'Australian phone number for calls & SMS' },
+          product_data: { name: 'Colvy Business Number', description: 'Australian phone number. Billed monthly from today, separately from your Colvy plan or trial. Cancel anytime in Settings → Calls & SMS.' },
           // Price to the customer. Telnyx charges Colvy ~USD5/mo (~AUD7.50) plus
           // upfront per number, so keep this above cost. Configurable via env.
           unit_amount: Math.round(parseFloat(process.env.COLVY_NUMBER_PRICE_AUD || '15') * 100),

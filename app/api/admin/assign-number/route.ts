@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { platformTwilio, platformTwilioConfigured, TWILIO_MASTER, colvyBaseUrl, numberStatusCallbackUrl } from '@/lib/twilio-platform'
 import { phoneKey } from '@/lib/phone'
 import { SUPER_ADMIN } from '@/lib/company-access'
+import { recordNumberSubscription } from '@/lib/number-billing'
 
 export const dynamic = 'force-dynamic'
 
@@ -163,6 +164,8 @@ export async function POST(req: NextRequest) {
         const { data: mine } = await db.from('call_routing').select('config').eq('company_id', companyId).eq('phone_number', number).limit(1)
         if (rules?.[0] && !mine?.length) await db.from('call_routing').insert({ company_id: companyId, phone_number: number, phone_number_id: fresh?.id || null, config: rules[0].config })
       } catch {}
+      // Its subscription now pays for the new number (lib/number-billing).
+      if (old.stripe_subscription_id) await recordNumberSubscription(db, companyId, number, old.stripe_subscription_id)
       // Conversations that came in on the old line carry on from the new one.
       try { await db.from('conversations').update({ channel_number: number }).eq('company_id', companyId).eq('channel_number', old.phone_number) } catch {}
     }

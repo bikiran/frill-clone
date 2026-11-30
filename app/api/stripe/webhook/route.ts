@@ -364,7 +364,8 @@ export async function POST(req: NextRequest) {
                 const { data: own } = await (supabase as any).from('companies').select('id').eq('owner_id', userId).order('created_at', { ascending: true }).limit(1)
                 cid = own?.[0]?.id || ''
               }
-              if (cid) await grantIncludedNumber(supabase, cid)
+              // A number they already pay A$15 for becomes it, and that charge ends (lib/number-billing).
+              if (cid) await grantIncludedNumber(supabase, cid, { stripe })
             } catch (e: any) { console.error('[stripe webhook] included number grant failed', e?.message || e) }
           }
         }
@@ -501,6 +502,16 @@ export async function POST(req: NextRequest) {
         const sub = event.data.object
         if (sub.metadata?.addon === BRANDING_ADDON) {
           if (sub.metadata.companyId) await setBrandingAddon(supabase, sub.metadata.companyId, false)
+          break
+        }
+        // A number's own A$15 subscription (lib/number-billing): cancelled by
+        // the business (or the Colvy team) → the number is released; ended by
+        // failed payments → the Colvy team is told, nothing is released.
+        if (sub.metadata?.kind === 'phone_number') {
+          const { numberSubscriptionEnded } = await import('@/lib/number-billing')
+          const { platformTwilio } = await import('@/lib/twilio-platform')
+          const ended = await numberSubscriptionEnded(supabase, sub, { twilio: platformTwilio() })
+          console.log('[stripe webhook] number subscription ended', sub.id, ended)
           break
         }
         // Which plan ended, read before the row is reset below.
