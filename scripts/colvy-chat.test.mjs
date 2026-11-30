@@ -205,5 +205,17 @@ console.log('Finding Colvy’s own workspace')
   console.error = quiet
 }
 
+console.log('Searching the inbox finds the Colvy chat')
+{
+  const { colvyMatchesSearch: hit } = await import('../lib/colvy-search.ts')
+  const last = 'Welcome to Colvy! 👋 This is your direct line to the Colvy team.'
+  ok(hit('colv', last) && hit('Colvy', last) && hit('COLVY', null) && hit('colvy team', null), 'by its name, as it is typed ("colv", "Colvy", "colvy team")')
+  ok(hit('direct line', 'This is your direct line to us'), 'by words in its latest message')
+  ok(!hit('dean', last) && !hit('0400 555', last), 'not for someone else’s name or number')
+  ok(!hit('c', last) && !hit('  ', last) && !hit('', last), 'not for a single letter or nothing')
+  ok(hit('colvy', last, 'contact') && hit('direct', last, 'messages') && !hit('direct', last, 'contact'), 'Contact searches its name, Messages its message')
+  ok(!hit('colvy', last, 'notes') && !hit('colvy', last, 'tasks') && !hit('colvy', last, 'activity') && !hit('colvy', last, 'ai'), 'not in Notes, Tasks, Activity or AI & Calls')
+}
+
 if (failures) { console.log(`\n${failures} failed`); process.exit(1) }
 console.log('\nall passed')
