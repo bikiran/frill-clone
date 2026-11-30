@@ -95,6 +95,15 @@ export async function POST(req: NextRequest) {
     const stripe = new Stripe(stripeKey, { apiVersion: '2024-06-20' as any })
 
     const origin = req.headers.get('origin') || 'https://colvy.com'
+    // Where to come back to: Billing, or a page of the workspace that started
+    // it (Calls & SMS starting the Business number plan for a chosen number).
+    // Only a path under /admin on this same site.
+    const safePath = (v: unknown) => {
+      const p = typeof v === 'string' ? v : ''
+      return /^\/admin\/[A-Za-z0-9/_-]*(\?[A-Za-z0-9=&%+._-]*)?$/.test(p) && !p.includes('//') ? p : null
+    }
+    const successPath = safePath(body.returnPath) || '/admin/billing?success=1'
+    const cancelPath = safePath(body.cancelPath) || '/admin/billing'
 
     // Checkout always takes the card. A workspace still in its Colvy trial
     // isn't charged until that trial ends (Stripe trial_end = the company's
@@ -156,8 +165,8 @@ export async function POST(req: NextRequest) {
       customer_email: email,
       line_items: [lineItem],
       metadata: { userId, tier, billing, ...(companyId ? { companyId } : {}) },
-      success_url: `${origin}/admin/billing?success=1`,
-      cancel_url:  `${origin}/admin/billing`,
+      success_url: `${origin}${successPath}`,
+      cancel_url:  `${origin}${cancelPath}`,
       ...trialParams,
       // The workspace on the subscription too, so every renewal's tax invoice
       // knows whose it is (lib/tax-invoices), and the buyer can add their ABN.
