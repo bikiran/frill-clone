@@ -1,6 +1,8 @@
 // Thin wrapper around the Telnyx REST API (v2).
 // Server-side only — never expose the API key to the browser.
 
+import { sameAreaPrefix } from '@/lib/number-types'
+
 const TELNYX_BASE = 'https://api.telnyx.com/v2'
 
 export class TelnyxService {
@@ -526,11 +528,13 @@ export class TelnyxService {
       }
     }
 
-    // 2) Pick a fresh number of the same kind/region.
-    const candidates = await this.searchAvailableNumbers({ ...searchParams, limit: 5 })
+    // 2) Pick a fresh number of the same kind, in the same area (an 03 for an
+    //    03: never just any Australian number).
+    const prefix = sameAreaPrefix(wanted)
+    const candidates = await this.searchAvailableNumbers({ ...searchParams, limit: 10 })
     for (const c of candidates) {
       const pn = c.phone_number
-      if (!pn || pn === wanted) continue
+      if (!pn || pn === wanted || (prefix && !String(pn).startsWith(prefix))) continue
       try {
         const order = await this.orderNumber(pn, opts)
         return { order, phoneNumber: pn, substituted: true }

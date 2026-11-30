@@ -6,7 +6,8 @@ import { platformTwilio, platformTwilioConfigured, TWILIO_MASTER, colvyBaseUrl }
 import { consumeFreeCredit, refundFreeCredit } from '@/lib/free-number-credits'
 import { startNumberPurchase, finishNumberOrderFrom, cancelNumberOrder, LIVE_SUBSCRIPTION, CANCELLED_CHECKOUT, type HeldOrder } from '@/lib/number-orders'
 import { cleanNumberKind, monthlyPriceAud, bundleSidFor, NO_TOLLFREE } from '@/lib/number-types'
-import { numberWebhooks, recordPlatformNumber } from '@/lib/platform-number'
+import { numberWebhooks, recordPlatformNumber, twilioNumbersInArea, areaWords } from '@/lib/platform-number'
+import { formatPhone } from '@/lib/command-centre'
 
 function admin() {
   return createClient(
@@ -49,6 +50,10 @@ async function finalize(req: NextRequest, track: { held: HeldOrder | null }) {
     let subscriptionId: string | undefined
     let locationId: string | undefined
     let numberType: string | undefined
+    // The city chosen on the buy screen (a landline), kept to when no number
+    // was picked: Melbourne gets an 03.
+    let city: string | undefined
+    let areaCode: string | undefined
 
     // Free path: an admin granted this company a free number. Consume a credit
     // (authoritative check) instead of verifying a Stripe payment. The number
@@ -61,6 +66,8 @@ async function finalize(req: NextRequest, track: { held: HeldOrder | null }) {
       phoneNumberWanted = body.phoneNumber || undefined
       numberType = body.numberType || 'local'
       locationId = body.locationId || undefined
+      city = body.locality || undefined
+      areaCode = body.areaCode || undefined
     }
 
     if (sessionId) {
@@ -72,6 +79,8 @@ async function finalize(req: NextRequest, track: { held: HeldOrder | null }) {
         phoneNumberWanted = (session.metadata?.phoneNumber as string) || undefined
         locationId = (session.metadata?.locationId as string) || undefined
         numberType = (session.metadata?.numberType as string) || 'local'
+        city = (session.metadata?.locality as string) || undefined
+        areaCode = (session.metadata?.areaCode as string) || undefined
         subscriptionId = (session.subscription as string) || undefined
         if (!paid) return NextResponse.json({ error: 'Payment not completed yet', pending: true }, { status: 202 })
         // The checkout must be this workspace's own number purchase…
@@ -128,11 +137,14 @@ async function finalize(req: NextRequest, track: { held: HeldOrder | null }) {
     let numberToBuy = phoneNumberWanted
     let substituted = false
     if (!numberToBuy) {
-      const available = await svc.searchAvailableNumbers({ country: 'AU', type: wantedType, limit: 1 })
-      numberToBuy = available?.[0]?.phone_number
+      // No number picked ("Buy a number"): one in the city chosen.
+      numberToBuy = (await twilioNumbersInArea(svc, { type: wantedType, city, areaCode, want: 1 }))[0]
       if (!numberToBuy) {
         if (freeConsumed) { await refundFreeCredit(db, companyId); freeConsumed = false }
-        return NextResponse.json({ error: wantedType === 'tollfree' ? `${NO_TOLLFREE} Your payment is safe — please contact support.` : 'No Australian numbers available right now — please contact support; your payment is safe.' }, { status: 502 })
+        const where = areaWords({ type: wantedType, city, areaCode })
+        return NextResponse.json({ error: wantedType === 'tollfree' ? `${NO_TOLLFREE} Your payment is safe — please contact support.`
+          : where === 'Australian' ? 'No Australian numbers available right now — please contact support; your payment is safe.'
+          : `No ${where} numbers are free right now. Your payment is safe — try again in a few minutes, or contact support.` }, { status: 502 })
       }
     }
 
@@ -171,24 +183,36 @@ async function finalize(req: NextRequest, track: { held: HeldOrder | null }) {
         bundleSid, addressSid,
       })
     } catch (e: any) {
-      // The exact number may have been taken while paying — substitute an
-      // equivalent one so a paid customer always ends up with a working number.
+      // Why the picked number couldn't be bought, for whoever looks into it.
+      console.error('[twilio number-finalize] buying the picked number failed', numberToBuy, e?.message || e)
+      // It may have been taken while paying: a stand-in in the SAME area (an
+      // 03 for an 03, a mobile for a mobile), never just any Australian number.
+      const picked = numberToBuy!
       try {
-        const alt = await svc.searchAvailableNumbers({ country: 'AU', type: wantedType, limit: 5 })
-        const pick = (alt || []).map((a: any) => a.phone_number).find((p: string) => p && p !== numberToBuy)
-        if (!pick) throw e
-        bought = await svc.buyNumber({
-          phoneNumber: pick,
-          friendlyName: `Colvy ${String(companyId).slice(0, 8)}`,
-          ...numberWebhooks(base),
-          bundleSid, addressSid,
-        })
-        numberToBuy = pick
+        const pool = await twilioNumbersInArea(svc, { type: wantedType, like: picked, exclude: picked, want: 3 })
+        if (!pool.length) throw new Error(`The number you picked, ${formatPhone(picked)}, couldn’t be set up, and there isn’t another ${areaWords({ type: wantedType, like: picked })} number free right now. Your payment is safe — try again in a few minutes, or contact support.`)
+        let lastErr: any = e
+        let got: { sid: string | null } | null = null
+        for (const pick of pool) {
+          try {
+            got = await svc.buyNumber({
+              phoneNumber: pick,
+              friendlyName: `Colvy ${String(companyId).slice(0, 8)}`,
+              ...numberWebhooks(base),
+              bundleSid, addressSid,
+            })
+            numberToBuy = pick
+            break
+          } catch (e3: any) { lastErr = e3 }
+        }
+        if (!got) throw lastErr
+        bought = got
         substituted = true
       } catch (e2: any) {
         if (freeConsumed) { await refundFreeCredit(db, companyId); freeConsumed = false }
         return NextResponse.json({ error: e2.message }, { status: 502 })
       }
+      if (substituted) console.warn('[twilio number-finalize] bought a stand-in in the same area', picked, '→', numberToBuy)
     }
 
     // Free numbers cost the customer nothing and carry no Stripe subscription.
@@ -203,7 +227,7 @@ async function finalize(req: NextRequest, track: { held: HeldOrder | null }) {
 
     return NextResponse.json({
       ok: true, phoneNumber: numberToBuy, substituted,
-      ...(substituted ? { notice: `The number you picked was taken while payment completed, so we provisioned ${numberToBuy} for you instead.` } : {}),
+      ...(substituted && phoneNumberWanted ? { notice: `The number you picked, ${formatPhone(phoneNumberWanted)}, couldn’t be set up once payment went through, so we set up another ${areaWords({ type: wantedType, like: phoneNumberWanted })} number instead.` } : {}),
     })
   } catch (err: any) {
     console.error('Twilio number finalize error:', err)
