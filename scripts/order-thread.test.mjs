@@ -263,5 +263,35 @@ console.log('Shopify: create and update for a new customer, at the same moment')
   ok(threadRow(5700000001001, 'thread:shopify')?.conversation_id === convs[0]?.id, 'the order records its conversation', tables.order_chat_events)
 }
 
+// ── Shopify, through its own entry point (what the webhook's orders/create
+// and orders/updated both run), with an order as Shopify returns it ─────────
+const { runShopifyOrderAutomations } = await import('../lib/shopify-automation.ts')
+const shopifyOrder = (over = {}) => ({
+  id: 'gid://shopify/Order/5700000002002', legacyResourceId: '5700000002002', name: '#1043',
+  displayFinancialStatus: 'PAID', displayFulfillmentStatus: 'UNFULFILLED', cancelledAt: null,
+  totalPriceSet: { shopMoney: { amount: '42.00' } }, totalRefundedSet: { shopMoney: { amount: '0.0' } }, currencyCode: 'AUD',
+  email: 'drew.hollis@example.test', phone: null, sourceName: 'web',
+  billingAddress: { firstName: 'Drew', lastName: 'Hollis', phone: '+61400555303', address1: '2 Test Rd', city: 'Testville', provinceCode: 'VIC', zip: '3999', countryCodeV2: 'AU' },
+  shippingAddress: { firstName: 'Drew', lastName: 'Hollis', phone: '+61400555303', address1: '2 Test Rd', city: 'Testville', provinceCode: 'VIC', zip: '3999', countryCodeV2: 'AU' },
+  shippingLines: { nodes: [{ title: 'Standard' }] }, customAttributes: [], processedAt: new Date().toISOString(),
+  ...over,
+})
+
+console.log('Shopify webhook path: orders/create and orders/updated for a new customer, at the same moment')
+{
+  // The webhook saves the order (upsertShopifyOrder) before its automations run.
+  fresh({ orders: [{ id: 'ord-1', company_id: CO, sales_channel: 'shopify', external_order_id: '5700000002002', conversation_id: null }] })
+  await Promise.all([runShopifyOrderAutomations(db(), CO, shopifyOrder()), runShopifyOrderAutomations(db(), CO, shopifyOrder())])
+  const convs = convsOf()
+  ok(convs.length === 1, 'one conversation, not two', convs.map(c => ({ id: c.id, subject: c.subject })))
+  ok(tables.contacts.length === 1, 'one contact', tables.contacts.map(c => c.id))
+  ok(convs[0]?.sms_number === '+61400555303' && convs[0]?.sms_enabled, 'set up to text the customer', convs[0])
+  ok(thankYous(convs[0]?.id).length === 1, 'with the one thank-you')
+  ok(tables.orders[0].conversation_id === convs[0]?.id, 'the order points at it')
+
+  await runShopifyOrderAutomations(db(), CO, shopifyOrder({ displayFulfillmentStatus: 'FULFILLED' }))
+  ok(convsOf().length === 1 && tables.order_chat_events.some(e => e.status === 'completed' && e.conversation_id === convs[0]?.id), 'fulfilled later: the same conversation', tables.order_chat_events)
+}
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed')
 process.exit(failures ? 1 : 0)
