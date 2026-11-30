@@ -181,6 +181,11 @@ console.log('Finding Colvy’s own workspace')
   const sent = await chatLib.sendToColvy(team, { user, chat, text: 'Can you swap my number?' }, alerts())
   ok(sent.ok && team.tables.conversations[0]?.company_id === 'team-co', 'and a message to Colvy lands there')
 
+  // Colvy's own workspace is at app.colvy.com: slug 'app'.
+  chatLib.resetColvyWorkspaceCache()
+  const atApp = fakeDb({ companies: [{ id: 'app-co', slug: 'app', name: 'Colvy' }] })
+  ok((await chatLib.colvyWorkspace(atApp))?.id === 'app-co', 'found at the app address (app.colvy.com), where Colvy’s workspace is')
+
   chatLib.resetColvyWorkspaceCache()
   const released = fakeDb({ companies: [{ id: 'old-co', slug: 'someone', name: 'Someone' }], phone_numbers: [{ company_id: 'old-co', phone_number: COLVY_CONTACT.phoneE164, status: 'released' }] })
   ok(await chatLib.colvyWorkspace(released) === null, 'a released hold on the number doesn’t count')

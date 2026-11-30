@@ -681,9 +681,10 @@ export async function platformAdminIn(db: any, co: { id: string; owner_id?: stri
  *      leads go?"), saved in platform_settings, while the platform admin is
  *      its owner or one of its staff (checked again on every read, so a row
  *      written some other way can't send leads to a stranger's workspace);
- *   3. the company with slug 'colvy' (or COLVY_WORKSPACE_SLUG), only when the
- *      platform admin is its owner or one of its staff, so a business that
- *      somehow took the slug never receives sign-ups.
+ *   3. the company with slug COLVY_WORKSPACE_SLUG, 'colvy' or 'app' (Colvy's
+ *      own workspace is at app.colvy.com: slug 'app'), only when the platform
+ *      admin is its owner or one of its staff, so a business that somehow took
+ *      the slug never receives sign-ups.
  * Null when none applies: the Signups page then asks the admin to choose.
  */
 export async function colvyWorkspace(db: any): Promise<LeadWorkspace | null> {
@@ -706,9 +707,12 @@ export async function colvyWorkspace(db: any): Promise<LeadWorkspace | null> {
       else if (c) console.warn('[signup-attempts] the picked lead workspace has no platform admin as owner or staff: ignored')
     }
     if (!co && !pinned) {
-      const { data } = await db.from('companies').select('id, name, slug, owner_id').eq('slug', process.env.COLVY_WORKSPACE_SLUG || 'colvy').maybeSingle()
-      if (data && (await platformAdminIn(db, data))) co = { id: data.id, name: data.name, slug: data.slug, source: 'fallback' }
-      else if (data) console.warn('[signup-attempts] the colvy workspace has no platform admin as owner or staff: choose one in super admin → Signups')
+      const slugs = [...new Set([process.env.COLVY_WORKSPACE_SLUG, 'colvy', 'app'].filter(Boolean) as string[])]
+      for (const slug of slugs) {
+        const { data } = await db.from('companies').select('id, name, slug, owner_id').eq('slug', slug).maybeSingle()
+        if (data && (await platformAdminIn(db, data))) { co = { id: data.id, name: data.name, slug: data.slug, source: 'fallback' }; break }
+        if (data) console.warn(`[signup-attempts] the ${slug} workspace has no platform admin as owner or staff: choose one in super admin → Signups`)
+      }
     }
   } catch { co = null }
   workspaceCache = { at: Date.now(), co }

@@ -3,8 +3,9 @@
 // WhatsApp and Telegram: a welcome, the updates the Colvy team posts, and a
 // reply box. Only that person sees it; colleagues each have their own.
 //
-// What they write lands in Colvy's OWN support workspace (slug "colvy", or
-// COLVY_SUPPORT_SLUG) as a normal conversation on the 'colvy' channel, where
+// What they write lands in Colvy's OWN support workspace (the one sign-up
+// leads go to, lib/signup-attempts; else slug COLVY_SUPPORT_SLUG, "colvy" or
+// "app") as a normal conversation on the 'colvy' channel, where
 // the team answers it from the inbox like any chat; the inbox keeps those
 // answers in the app (never email or SMS) and they come back into the chat.
 // The welcome and the updates aren't copied into anyone's chat: they're put
@@ -17,7 +18,9 @@ import { buildThread, MAX_TEXT, type ColvyChatRow } from '@/lib/colvy-chat-core'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
 import { COLVY_CONTACT } from '@/lib/colvy-contact'
 
-export const supportSlug = () => process.env.COLVY_SUPPORT_SLUG || process.env.NEXT_PUBLIC_COLVY_SUPPORT_SLUG || 'colvy'
+export const supportSlug = () => process.env.COLVY_SUPPORT_SLUG || process.env.NEXT_PUBLIC_COLVY_SUPPORT_SLUG || 'app'
+/** The addresses Colvy's own workspace may be at: set, or the usual ones (app.colvy.com is slug 'app'). */
+export const supportSlugs = () => [...new Set([process.env.COLVY_SUPPORT_SLUG, process.env.NEXT_PUBLIC_COLVY_SUPPORT_SLUG, 'colvy', 'app'].filter(Boolean) as string[])]
 
 /** A table that hasn't been created yet (migration not run). */
 export const isMissing = (e: any) => /does not exist|schema cache|Could not find/i.test(String(e?.message || e || ''))
@@ -29,9 +32,11 @@ let wsCache: { at: number; value: Workspace | null } | null = null
 /** Forget the cached workspace (tests). */
 export const resetColvyWorkspaceCache = () => { wsCache = null }
 /**
- * Colvy's own workspace, where people's messages to Colvy land: the one at
- * the support address (slug), else the one holding Colvy's public phone number
- * (where texts and calls to Colvy already arrive). Without it nobody can
+ * Colvy's own workspace, where people's messages to Colvy land: the one
+ * sign-up leads go to (super admin → Signups, or COLVY_WORKSPACE_ID:
+ * lib/signup-attempts), else the one at the support address (slug), else the
+ * one holding Colvy's public phone number (where texts and calls to Colvy
+ * already arrive). Without it nobody can
  * write to Colvy (the chat says to email instead), so a miss is logged and
  * only remembered briefly: one failed read used to switch the chat off for
  * everyone for five minutes.
@@ -40,11 +45,24 @@ export async function colvyWorkspace(db: any): Promise<Workspace | null> {
   if (wsCache && Date.now() - wsCache.at < (wsCache.value ? 5 * 60_000 : 30_000)) return wsCache.value
   const pick = (r: any): Workspace | null => r?.id ? { id: r.id, name: r.name || 'Colvy', logo_url: r.logo_url || null } : null
   let ws: Workspace | null = null
+  // The workspace the rest of Colvy already treats as its own (sign-up leads,
+  // alerts to the Colvy team).
   try {
-    // limit, not maybeSingle: a duplicate slug mustn't read as "none".
-    const { data } = await db.from('companies').select('id, name, logo_url').eq('slug', supportSlug()).limit(1)
-    ws = pick(Array.isArray(data) ? data[0] : data)
+    const { colvyWorkspace: leadWorkspace } = await import('@/lib/signup-attempts')
+    const lead = await leadWorkspace(db)
+    if (lead?.id) {
+      const { data } = await db.from('companies').select('id, name, logo_url').eq('id', lead.id).limit(1)
+      ws = pick(Array.isArray(data) ? data[0] : data)
+    }
   } catch {}
+  for (const slug of ws ? [] : supportSlugs()) {
+    try {
+      // limit, not maybeSingle: a duplicate slug mustn't read as "none".
+      const { data } = await db.from('companies').select('id, name, logo_url').eq('slug', slug).limit(1)
+      ws = pick(Array.isArray(data) ? data[0] : data)
+    } catch {}
+    if (ws) break
+  }
   if (!ws && COLVY_CONTACT.phoneE164) {
     try {
       const { data: nums } = await db.from('phone_numbers').select('company_id, status').eq('phone_number', COLVY_CONTACT.phoneE164).limit(5)
@@ -55,7 +73,7 @@ export async function colvyWorkspace(db: any): Promise<Workspace | null> {
       }
     } catch {}
   }
-  if (!ws) console.error(`[colvy-chat] Colvy’s own workspace wasn’t found (no company at slug "${supportSlug()}", none holding ${COLVY_CONTACT.phoneE164}): nobody can message Colvy from the app`)
+  if (!ws) console.error(`[colvy-chat] Colvy’s own workspace wasn’t found (no sign-up lead workspace, no company at ${supportSlugs().map(s => `"${s}"`).join(' / ')}, none holding ${COLVY_CONTACT.phoneE164}): nobody can message Colvy from the app`)
   wsCache = { at: Date.now(), value: ws }
   return ws
 }

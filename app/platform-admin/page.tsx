@@ -3137,7 +3137,7 @@ function CompaniesPage() {
               </p>
               {/* Colvy's own workspace: its public number (lib/colvy-contact.ts)
                   reaches the Colvy inbox once it's assigned here. */}
-              {editCo.slug === (process.env.NEXT_PUBLIC_COLVY_SUPPORT_SLUG || 'colvy') && !coNumbers.some((n: any) => isColvyNumber(n.phone_number)) && (
+              {[process.env.NEXT_PUBLIC_COLVY_SUPPORT_SLUG, 'colvy', 'app'].includes(editCo.slug) && !coNumbers.some((n: any) => isColvyNumber(n.phone_number)) && (
                 <button type="button" onClick={() => setAssignNum(COLVY_CONTACT.phoneE164)}
                   style={{ margin: '0 0 8px', padding: '6px 10px', borderRadius: 8, border: '1px solid var(--sa-border)', background: 'transparent', color: 'var(--sa-text)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
                   Use Colvy’s public number ({COLVY_CONTACT.phoneDisplay})
