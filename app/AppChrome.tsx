@@ -762,7 +762,8 @@ export default function AppChrome({
     // nor on a business's own public forms (their customers aren't our prospects).
     const authOrUtility = ['/signin', '/signup', '/forgot-password', '/reset-password', '/auth', '/u/', '/widget', '/platform-admin', '/book', '/reserve', '/account', '/receipt/', '/oauth', '/pay/', '/q/', '/i/', '/item/', '/forms/', '/f/'].some(p => pathname?.startsWith(p))
     const showMarketingChat = (isMarketingRoot || isFullPageRoute) && !authOrUtility && !isPlatformHost
-    const supportSlug = process.env.NEXT_PUBLIC_COLVY_SUPPORT_SLUG || 'colvy'
+    // Colvy's own workspace is at app.colvy.com (slug 'app').
+    const supportSlug = process.env.NEXT_PUBLIC_COLVY_SUPPORT_SLUG || 'app'
     return (
       <>
         <Analytics />

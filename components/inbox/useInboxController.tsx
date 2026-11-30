@@ -53,6 +53,7 @@ import { splitPosCopies } from '@/lib/pos-sale-key'
 import { lastTextedNumber } from '@/lib/reply-number'
 import { phoneKey } from '@/lib/phone'
 import { formatPhone } from '@/lib/command-centre'
+import { colvyMatchesSearch } from '@/lib/colvy-search'
 
 // The contacts behind the list's rows, by id. One failed query used to blank
 // every name in the inbox (the rows fell back to their phone numbers): a column
@@ -6836,9 +6837,13 @@ export function useInboxController() {
   // but never lifts it above customers' chats: an unread welcome from weeks
   // ago sat on top of a live chat that had just come in. Not in searches,
   // Closed, filters or views it doesn't belong to (Unread only while unread).
-  // Past the loaded page it's left out; the account menu opens it.
+  // Past the loaded page it's left out; the account menu opens it. A search
+  // for it ("colvy", or words in its latest message) puts it first
+  // (lib/colvy-search).
   const colvyAt = (() => {
-    if (!colvy.available || searchTerm.trim() || statusFilter === 'closed' || activeFilterCount > 0) return -1
+    if (!colvy.available) return -1
+    if (searchTerm.trim()) return activeFilterCount === 0 && assignFilter === 'all' && colvyMatchesSearch(searchTerm, colvy.last?.text, searchScope) ? 0 : -1
+    if (statusFilter === 'closed' || activeFilterCount > 0) return -1
     if (assignFilter !== 'all' && !(assignFilter === 'unread' && colvy.unread > 0)) return -1
     const t = Date.parse(colvy.last?.at || '')
     if (!Number.isFinite(t)) return -1

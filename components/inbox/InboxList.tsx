@@ -237,7 +237,7 @@ export default function InboxList() {
           <div style={{ flex: 'none' }}>
           {colvyAt === 0 && filteredConvs.length === 0 && colvyRowEl}
           {/* Colvy's own chat is a conversation too: no "nothing here" under it. */}
-          {filteredConvs.length === 0 && colvyAt !== 0 && (() => {
+          {filteredConvs.length === 0 && (colvyAt !== 0 || (!!searchTerm.trim() && searchPending)) && (() => {
             // An empty list that still feels alive, worded for what's being looked at.
             const term = searchTerm.trim()
             // Still looking through the whole inbox: say so, not "No matches".
