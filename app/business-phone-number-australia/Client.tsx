@@ -244,6 +244,17 @@ export default function BusinessNumberClient() {
           .bn-hide-sm { display: none !important }
           .bn-compare th, .bn-compare td { padding: 11px 9px; font-size: 13px }
         }
+        @media (max-width: 600px) {
+          .bn-ctas > * { flex: 1 1 100%; justify-content: center; box-sizing: border-box }
+          .bn-types th, .bn-types td { padding: 11px 8px !important; font-size: 13px !important }
+          .bn-types th:first-child, .bn-types td:first-child { padding-left: 14px !important }
+          .bn-compare thead { display: none }
+          .bn-compare, .bn-compare tbody, .bn-compare tr, .bn-compare td { display: block; width: 100% }
+          .bn-compare tr { padding: 14px 16px; box-sizing: border-box }
+          .bn-compare td { padding: 3px 0 !important; font-size: 14px !important }
+          .bn-compare td:first-child { font-size: 15px !important; margin-bottom: 4px }
+          .bn-compare td[data-label]::before { content: attr(data-label) ": "; font-weight: 800; color: inherit }
+        }
         @media (prefers-reduced-motion: reduce) { .bn-hero-copy > * { animation: none !important } }
       `}</style>
       <MarketingNav dark={t.dark} onToggleDark={t.toggleDark} />
@@ -260,7 +271,7 @@ export default function BusinessNumberClient() {
             <span style={{ fontSize: 'clamp(34px, 4vw, 44px)', fontWeight: 900, letterSpacing: '-0.035em' }}>A${PLAN_PRICE}</span>
             <span style={{ fontSize: 16, fontWeight: 700, color: t.muted }}>a month, all in · first 14 days free</span>
           </div>
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          <div className="bn-ctas" style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
             <button onClick={toPicker} data-cta="bn-hero-choose" data-cta-location="hero" style={t.btnPrimary}>Choose your number <Arrow /></button>
             <a href="#plans" data-cta="bn-hero-plans" data-cta-location="hero" style={t.btnGhost}>See what’s included</a>
           </div>
@@ -378,7 +389,7 @@ export default function BusinessNumberClient() {
                   ['1300', 'Coming soon', false, false],
                 ] as [string, string, boolean, boolean][]).map(([n, a, calls, sms]) => (
                   <tr key={n} style={{ borderTop: `1px solid ${t.cardBorder}` }}>
-                    <td style={{ padding: '15px 18px', fontWeight: 900, whiteSpace: 'nowrap' }}>{n}</td>
+                    <td style={{ padding: '15px 18px', fontWeight: 900 }}>{n}</td>
                     <td style={{ padding: '15px 18px', color: t.muted }}>{a}</td>
                     <td style={{ padding: '15px 18px', color: calls ? GREEN : t.muted, fontWeight: 800 }}>{calls ? '✓' : '—'}</td>
                     <td style={{ padding: '15px 18px', color: sms ? GREEN : t.muted, fontWeight: 800 }}>{sms ? '✓' : '—'}</td>
@@ -409,9 +420,9 @@ export default function BusinessNumberClient() {
                 {COMPARE.map(r => (
                   <tr key={r.label} style={{ borderTop: `1px solid ${t.cardBorder}` }}>
                     <td style={{ fontWeight: 800 }}>{r.label}</td>
-                    <td style={{ fontWeight: 700 }}>{r.colvy}</td>
-                    <td style={{ color: t.muted }}>{r.sim}</td>
-                    <td style={{ color: t.muted }}>{r.landline}</td>
+                    <td data-label="Colvy" style={{ fontWeight: 700 }}>{r.colvy}</td>
+                    <td data-label="Second SIM" style={{ color: t.muted }}>{r.sim}</td>
+                    <td data-label="Landline" style={{ color: t.muted }}>{r.landline}</td>
                   </tr>
                 ))}
               </tbody>
