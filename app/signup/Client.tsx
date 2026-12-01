@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase'
 import { signInWithGoogle, signInWithGitHub } from '@/lib/auth'
 import { isValidSlug, isSlugAvailable } from '@/lib/board'
 import { track } from '@/lib/analytics'
+import { pickFromParams, savePick } from '@/lib/picked-number'
 import { readFirstTouch } from '@/lib/analytics-privacy'
 import { useRouter, useSearchParams } from 'next/navigation'
 import AddressAutocomplete, { AddressParts } from '@/components/AddressAutocomplete'
@@ -142,6 +143,9 @@ function SignUpForm() {
 
   useEffect(() => {
     track('signup_started', planParam ? { plan: planParam, billing: billingParam } : undefined)
+    // A number chosen on /business-phone-number-australia: kept for onboarding,
+    // which takes them to Calls & SMS with it (lib/picked-number).
+    { const p = pickFromParams(searchParams); if (p) savePick(p) }
     if (planParam && planParam !== 'free') {
       try { localStorage.setItem('pending_plan', JSON.stringify({ plan: planParam, billing: billingParam })) } catch {}
     }

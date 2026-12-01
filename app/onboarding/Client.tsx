@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase'
 import { getCompanyByOwner, getCompanyBySlug, type Company } from '@/lib/board'
 import { boardUrl, redirectToUserAdmin, RESERVED_SUBDOMAINS } from '@/lib/redirect'
 import { track } from '@/lib/analytics'
+import { readPick, clearPick, pickQuery, formatPick, type PickedNumber } from '@/lib/picked-number'
 import type { SetupStatus, SetupStepKey } from '@/lib/setup-status'
 import { SETUP_HOME, SKIPPABLE_STEPS, addQuery, withReturnTo } from '@/lib/setup-return'
 import { setupSteps, stepAction, CheckMark, ArrowRight, MailIcon, SocialIcon, StoreIcon, PhoneIcon, BoltIcon, PeopleIcon } from '@/components/setup-steps'
@@ -87,6 +88,18 @@ export default function OnboardingPage() {
   const [screen, setScreen] = useState<0 | 1 | 2>(0)
   const [picks, setPicks] = useState<Set<Pick>>(new Set(['email', 'meta', 'store', 'phone']))
   const [going, setGoing] = useState('')
+  // Came for a business number (/business-phone-number-australia): the number
+  // they chose and/or the Business number plan. Their first stop is Calls &
+  // SMS, with it, rather than the full setup.
+  const [numberIntent, setNumberIntent] = useState<{ plan: boolean; pick: PickedNumber | null } | null>(null)
+  useEffect(() => {
+    try {
+      const pend = JSON.parse(localStorage.getItem('pending_plan') || 'null')
+      const plan = pend?.plan === 'phone'
+      const pick = readPick()
+      if (plan || pick) setNumberIntent({ plan, pick })
+    } catch {}
+  }, [])
 
   useEffect(() => {
     supabase.auth.getSession().then(async ({ data }) => {
@@ -247,6 +260,13 @@ export default function OnboardingPage() {
     await openInWorkspace(company?.slug, firstAction ? withReturnTo(firstAction.href, checklistPath) : checklistPath)
   }
   const toDashboard = async () => { setGoing('dash'); markDone(); await openInWorkspace(company?.slug, checklistPath) }
+  const toNumber = async () => {
+    setGoing('number'); markDone()
+    const q = pickQuery(numberIntent?.pick || null, !!numberIntent?.plan)
+    clearPick()
+    try { if (numberIntent?.plan) localStorage.removeItem('pending_plan') } catch {}
+    await openInWorkspace(company?.slug, `/admin/crm-settings/channels/calls${q ? `?${q}` : ''}`)
+  }
   const skipAll = async () => { setGoing('skip'); markDone(); await openInWorkspace(company?.slug, '/admin') }
 
   const togglePick = (k: Pick) => {
@@ -357,7 +377,30 @@ export default function OnboardingPage() {
           {[0, 1, 2].map(i => <span key={i} className={i <= screen ? 'on' : ''} />)}
         </div>
 
-        {screen === 0 && (
+        {screen === 0 && numberIntent && (
+          <div className="onb-card" key="number">
+            <h1 className="onb-h">Welcome to Colvy{firstName ? `, ${firstName}` : ''}. Let&rsquo;s get your number.</h1>
+            <p className="onb-p">
+              {numberIntent.pick ? <>You chose <strong style={{ color: 'var(--ink)' }}>{formatPick(numberIntent.pick.number)}</strong>. </> : null}
+              {numberIntent.plan
+                ? <>Start the Business number plan (A$35 a month, all in, free for 14 days) and it&rsquo;s yours. Australian rules need your business address first, so it takes a couple of minutes.</>
+                : <>It takes a couple of minutes: Australian rules need your business address first.</>}
+            </p>
+            <ul className="onb-why">
+              <li><span className="onb-why-ic"><PhoneIcon size={18} /></span>Calls ring your mobile and the Colvy app</li>
+              <li><span className="onb-why-ic"><PeopleIcon size={18} /></span>Your personal number stays private</li>
+              <li><span className="onb-why-ic"><BoltIcon size={18} /></span>Voicemail and every call kept in one place</li>
+            </ul>
+            <div className="onb-actions">
+              <button type="button" className="onb-btn onb-ghost" onClick={() => setNumberIntent(null)}>Set up the rest first</button>
+              <button type="button" className="onb-btn onb-primary" onClick={toNumber} disabled={!!going}>
+                {going === 'number' ? 'Opening…' : <>Get my number <ArrowRight size={16} /></>}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {screen === 0 && !numberIntent && (
           <div className="onb-card" key="welcome">
             <h1 className="onb-h">Welcome to Colvy{firstName ? `, ${firstName}` : ''}</h1>
             <p className="onb-p">
