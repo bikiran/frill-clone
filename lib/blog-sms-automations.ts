@@ -117,7 +117,7 @@ Colvy's campaign report shows all of these per campaign, and Campaign Insights p
 ## Setting it up in Colvy
 
 1. **Get your contacts in one place.** Connect your online store and your channels, so customers, orders and consent are together.
-2. **Get a number customers can text back.** An 04 mobile number lets them reply. ([Get a business number](/business-phone-number-australia).)
+2. **Get a number customers can text back.** An 04 mobile number lets them reply. ([How to get a business number with an inbox](/blog/get-business-number-with-inbox-australia).)
 3. **Create a campaign.** Pick the audience, write the text, add a link and check the character count and cost.
 4. **Or let Colvy AI draft it.** Describe it in a sentence, like "20% off indoor plants this weekend for people who bought pots", and Colvy AI suggests an audience, the text and a time, all for you to review. It always includes the opt-out, and it won't schedule in quiet hours.
 5. **Send or schedule**, then read the report.

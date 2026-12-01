@@ -16,6 +16,8 @@ import { KIND_LABEL, TOLLFREE_NOTE, TOLLFREE_VOLUME_NOTE, NO_TOLLFREE, LOCAL_RAT
 import BrandLogo from '@/components/BrandLogo'
 import { confirmDialog } from '@/components/ConfirmDialog'
 import { effectivePlan } from '@/lib/plan'
+import { pickFromParams, pickQuery, type PickedNumber } from '@/lib/picked-number'
+import { track } from '@/lib/analytics'
 
 export default function TelnyxIntegration() {
   const [companyId, setCompanyId] = useState<string | null>(null)
@@ -94,6 +96,12 @@ export default function TelnyxIntegration() {
   const [buying, setBuying] = useState(false)
   const [showRegForm, setShowRegForm] = useState(false)
   const [pendingNumber, setPendingNumber] = useState<string | undefined>(undefined)
+  // Came from the number picker on colvy.com (lib/picked-number): the number
+  // they chose, and whether they chose the Business number plan (plan=phone).
+  const [picked, setPicked] = useState<PickedNumber | null>(null)
+  const [planWanted, setPlanWanted] = useState(false)
+  const [startingPlan, setStartingPlan] = useState(false)
+  const [planStarting, setPlanStarting] = useState(false)
   const [regDone, setRegDone] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
 
@@ -127,6 +135,23 @@ export default function TelnyxIntegration() {
             }).catch(() => {}),
           loadIntegration(cid),
         ])
+      }
+      // From the number picker on colvy.com: open "add a number" with the
+      // number they chose, and offer the Business number plan if they chose it.
+      if (typeof window !== 'undefined') {
+        const qp0 = new URLSearchParams(window.location.search)
+        const pick = pickFromParams(qp0)
+        if (pick) {
+          setPicked(pick)
+          setAddingNumber(true)
+          setNumberType(pick.type)
+          if (pick.type === 'local' && pick.city) setNumberCity(pick.city)
+          setAvailable([{ phone_number: pick.number, region: pick.city || (pick.type === 'mobile' ? 'MOBILE' : 'AU'), monthly: 15 }])
+        }
+        if (qp0.get('plan') === 'phone') setPlanWanted(true)
+        // Back from starting the plan: its number credit arrives from Stripe's
+        // webhook a moment later.
+        if (qp0.get('started') === '1' && cid) waitForPlan(cid)
       }
       // Deep-link from a location: open straight into "add a number" for it.
       const buyForLoc = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('buyForLocation')
@@ -279,6 +304,59 @@ export default function TelnyxIntegration() {
       body: JSON.stringify({ numberId, companyId, isPrimary: true }),
     })
     loadNumbers(companyId)
+  }
+
+  // The Business number plan (A$35 a month, its number included, 14 days
+  // free): offered to someone who chose it on colvy.com, while their
+  // workspace has no plan that includes calls and no free number to use.
+  const offerPlan = planWanted && freeCredits === 0 && ['trial', 'free', 'feedback', ''].includes(planNow)
+
+  const startPlan = async (number?: string) => {
+    if (!companyId) return
+    setStartingPlan(true); setError('')
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const p: PickedNumber | null = number
+        ? { number, type: numberType === 'mobile' ? 'mobile' : 'local', ...(numberType === 'local' ? { city: numberCity } : {}), at: Date.now() }
+        : picked
+      const q = pickQuery(p)
+      const res = await authFetch('/api/stripe/create-checkout', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tier: 'phone', billing: 'monthly', trial: true, companyId, email: session?.user?.email,
+          returnPath: `/admin/crm-settings/channels/calls?${q ? `${q}&` : ''}started=1`,
+          cancelPath: `/admin/crm-settings/channels/calls?${pickQuery(p, true)}`,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data.url) throw new Error(data.error || 'Couldn’t start the plan. Try again.')
+      track('checkout_started', { tier: 'phone', billing: 'monthly', from: 'calls' })
+      window.location.href = data.url
+    } catch (e: any) { setError(e.message); setStartingPlan(false) }
+  }
+
+  // Back from checkout: wait (briefly) for the plan and its included number.
+  const waitForPlan = async (cid: string) => {
+    setPlanStarting(true)
+    for (let i = 0; i < 14; i++) {
+      try {
+        const { data: co } = await (supabase as any).from('companies').select('free_number_credits, plan, trial_ends_at').eq('id', cid).maybeSingle()
+        const credits = Number(co?.free_number_credits || 0)
+        if (credits > 0 || co?.plan === 'phone') {
+          setFreeCredits(credits)
+          setPlanNow(effectivePlan(co?.plan, co?.trial_ends_at))
+          setSuccess('Your Business number plan has started, and your number is included. Pick it below to set it up.')
+          track('checkout_completed', { tier: 'phone' })
+          break
+        }
+      } catch {}
+      await new Promise(r => setTimeout(r, 1500))
+    }
+    setPlanStarting(false)
+    try {
+      const u = new URL(window.location.href); u.searchParams.delete('started'); u.searchParams.delete('plan')
+      window.history.replaceState(null, '', u.pathname + (u.search ? u.search : ''))
+    } catch {}
   }
 
   const searchNumbers = async () => {
@@ -522,6 +600,21 @@ export default function TelnyxIntegration() {
             <h2>{addingNumber ? 'Add another number' : 'Get a business number'}</h2>
             <p className="bn-sub">Colvy sets up an Australian number for you, with no separate accounts. Call and text customers right from the inbox.</p>
 
+            {planStarting && (
+              <div role="status" style={{ padding: '12px 14px', borderRadius: 14, background: '#ecfdf5', color: '#065f46', fontSize: 13.5, fontWeight: 600, margin: '0 0 14px' }}>Starting your Business number plan…</div>
+            )}
+            {offerPlan && !planStarting && (
+              <div style={{ display: 'flex', gap: 14, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', padding: '16px 18px', borderRadius: 16, border: '1.5px solid #00a876', background: 'rgba(0,168,118,0.06)', margin: '0 0 16px' }}>
+                <div style={{ minWidth: 0, flex: '1 1 260px' }}>
+                  <b style={{ display: 'block', fontSize: 15, color: 'var(--ink)' }}>Business number plan · A$35 a month, all in</b>
+                  <span style={{ display: 'block', fontSize: 13, lineHeight: 1.5, color: 'var(--slate)', marginTop: 4 }}>
+                    {picked ? <>Includes {fmtNumber(picked.number)}, </> : 'Your number included, '}with calls forwarded to your mobile, voicemail and 100 call minutes a month. Free for 14 days: your card is charged when they end, and you can cancel before then.
+                  </span>
+                </div>
+                <button type="button" className="bn-btn" onClick={() => startPlan()} disabled={startingPlan}>{startingPlan ? 'Opening checkout…' : 'Start 14 days free'}</button>
+              </div>
+            )}
+
             {/* If the company has locations, let them assign the new number to one */}
             {locations.length > 0 && (
               <label className="bn-f">
@@ -598,7 +691,9 @@ export default function TelnyxIntegration() {
                   {available.map(n => (
                     <div key={n.phone_number} className="bn-num">
                       <div><b>{fmtNumber(n.phone_number)}</b><small>{n.region} · {freeCredits > 0 ? <em>Free</em> : `$${n.monthly}/month`}</small></div>
-                      <button type="button" className="bn-btn sm" onClick={() => buyNumber(n.phone_number)} disabled={buying}>{buying ? '…' : freeCredits > 0 ? 'Get free' : 'Buy'}</button>
+                      {offerPlan
+                        ? <button type="button" className="bn-btn sm" onClick={() => startPlan(n.phone_number)} disabled={startingPlan}>{startingPlan ? '…' : 'Get with plan'}</button>
+                        : <button type="button" className="bn-btn sm" onClick={() => buyNumber(n.phone_number)} disabled={buying}>{buying ? '…' : freeCredits > 0 ? 'Get free' : 'Buy'}</button>}
                     </div>
                   ))}
                 </div>

@@ -24,14 +24,16 @@ export function useShell(accent: string) {
     return () => { l?.subscription?.unsubscribe() }
   }, [])
 
-  // Signed out → sign up. Signed in → their own dashboard.
-  const go = async () => {
+  // Signed out → sign up. Signed in → their own dashboard, or a page in it
+  // (a path under /admin; a click event passed as onClick={go} is ignored).
+  const go = async (to?: unknown) => {
     if (!user) { window.location.href = '/signup'; return }
+    const path = typeof to === 'string' && to.startsWith('/admin') && !to.startsWith('//') ? to : '/admin'
     try {
       const hostname = window.location.hostname
-      if (hostname.includes('localhost') || hostname.includes('vercel.app')) { window.location.href = '/admin'; return }
+      if (hostname.includes('localhost') || hostname.includes('vercel.app')) { window.location.href = path; return }
       const { data: co } = await (supabase as any).from('companies').select('slug').eq('owner_id', user.id).order('created_at', { ascending: true }).limit(1).maybeSingle()
-      if (co?.slug) { window.location.href = boardUrl(co.slug, '/admin'); return }
+      if (co?.slug) { window.location.href = boardUrl(co.slug, path); return }
       await redirectToUserAdmin(user.id)
     } catch { await redirectToUserAdmin(user.id) }
   }

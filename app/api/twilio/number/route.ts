@@ -4,9 +4,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { startNumberPurchase, finishNumberOrderFrom, numberBoughtFor, type HeldOrder } from '@/lib/number-orders'
 import { createClient } from '@supabase/supabase-js'
 import { platformTwilio, platformTwilioConfigured, TWILIO_MASTER, colvyBaseUrl, numberStatusCallbackUrl } from '@/lib/twilio-platform'
-import { cleanNumberKind, monthlyPriceAud, bundleSidFor, NO_TOLLFREE, ndcFor } from '@/lib/number-types'
+import { cleanNumberKind, monthlyPriceAud, bundleSidFor, NO_TOLLFREE } from '@/lib/number-types'
 import { phoneNumberType, twilioNumbersInArea, areaWords } from '@/lib/platform-number'
 import { recordNumberSubscription } from '@/lib/number-billing'
+import { searchAuNumbers } from '@/lib/number-search'
 
 // Whether Twilio has any AU toll-free (1800) numbers to sell, remembered for a
 // few minutes per server so the buy screen can ask on every open without a
@@ -59,41 +60,12 @@ export async function GET(req: NextRequest) {
       if (probe) return NextResponse.json({ type, available: numbers.length > 0, monthly })
       return numbers.length ? NextResponse.json({ numbers, type }) : NextResponse.json({ numbers: [], type, error: NO_TOLLFREE })
     }
-    const areaCode = req.nextUrl.searchParams.get('areaCode') || undefined
-    const city = req.nextUrl.searchParams.get('city') || ''
-    // Twilio's AreaCode filter only works for US/Canada numbers, so the city a
-    // business picked was being ignored and a Melbourne shop could be offered a
-    // Sydney 02 number. Keep only numbers with the city's area code instead.
-    const ndc = type === 'local' ? ndcFor(city, areaCode) : ''
-    let raw: any[] = []
-    if (ndc) {
-      const inArea = (list: any[]) => list.filter(n => String(n.phone_number || '').startsWith(`+61${ndc}`))
-      raw = inArea(await svc.searchAvailableNumbers({ country: 'AU', type, limit: 50 }))
-      // Not enough in the first page: ask for the city by name, then by pattern.
-      // Either can be refused for a country, so failures just fall through.
-      if (raw.length < 3 && city) {
-        try { raw = [...raw, ...inArea(await svc.searchAvailableNumbers({ country: 'AU', type, inLocality: city, limit: 30 }))] } catch {}
-      }
-      if (raw.length < 3) {
-        try { raw = [...raw, ...inArea(await svc.searchAvailableNumbers({ country: 'AU', type, contains: `+61${ndc}********`, limit: 30 }))] } catch {}
-      }
-      raw = raw.filter((n, i, a) => a.findIndex(m => m.phone_number === n.phone_number) === i)
-    } else {
-      raw = await svc.searchAvailableNumbers({ country: 'AU', type, areaCode, limit: 12 })
-    }
-    const monthly = monthlyPriceAud(type)
-    const numbers = raw.slice(0, 6).map((n: any) => ({
-      phone_number: n.phone_number,
-      region: n.locality || n.region || (String(n.phone_number).replace(/^\+61/, '').startsWith('4') ? 'MOBILE' : 'AU'),
-      monthly,
-    }))
-    if (numbers.length === 0) {
-      return NextResponse.json({ numbers: [], error: type === 'mobile'
-        ? 'No mobile numbers are available right now — landline numbers work for both calls and SMS, or try again shortly.'
-        : ndc && city ? `No ${city} (0${ndc}) numbers are free right now. Try a nearby city with the same area code, or a mobile number.`
-        : 'No numbers available right now — please try again shortly.' })
-    }
-    return NextResponse.json({ numbers })
+    const found = await searchAuNumbers(svc, {
+      type: type === 'mobile' ? 'mobile' : 'local',
+      city: req.nextUrl.searchParams.get('city') || '',
+      areaCode: req.nextUrl.searchParams.get('areaCode') || undefined,
+    })
+    return NextResponse.json(found.error ? { numbers: [], error: found.error } : { numbers: found.numbers })
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 })
   }
