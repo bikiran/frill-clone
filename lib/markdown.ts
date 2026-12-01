@@ -107,7 +107,13 @@ export function renderMarkdown(md: string): string {
       i += 2
       const body: string[][] = []
       while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { body.push(cells(lines[i])); i++ }
-      out.push(`<div class="table-wrap"><table><thead><tr>${head.map(h => `<th>${inline(esc(h))}</th>`).join('')}</tr></thead><tbody>${body.map(r => `<tr>${r.map(c => `<td>${inline(esc(c))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`)
+      // Three or more columns don't fit a phone side by side: such a table
+      // stacks into one card per row there (components/blog-prose-css), each
+      // cell labelled with its column's heading.
+      const stack = head.length >= 3
+      const label = (h: string) => esc(String(h || '').replace(/[*_`]/g, '').trim()).replace(/"/g, '&quot;')
+      const cellAttr = (j: number) => (stack && j > 0 && label(head[j]) ? ` data-label="${label(head[j])}"` : '')
+      out.push(`<div class="table-wrap${stack ? ' stack' : ''}"><table><thead><tr>${head.map(h => `<th>${inline(esc(h))}</th>`).join('')}</tr></thead><tbody>${body.map(r => `<tr>${r.map((c, j) => `<td${cellAttr(j)}>${inline(esc(c))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`)
       continue
     }
     if (/^\s*$/.test(line)) { flushPara(); i++; continue }
