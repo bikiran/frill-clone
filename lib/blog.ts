@@ -13,6 +13,7 @@ import { AI_AGENT_POSTS } from '@/lib/blog-ai-agents'
 import { STORY_POSTS } from '@/lib/blog-stories'
 import { BUSINESS_NUMBER_POSTS } from '@/lib/blog-business-numbers'
 import { SMS_AUTOMATION_POSTS } from '@/lib/blog-sms-automations'
+import { PHONE_NUMBER_POSTS_2 } from '@/lib/blog-phone-numbers-2'
 
 const CORAL = '#ff6a4d', BLUE = '#2b59ff', PURPLE = '#7c5cff', GREEN = '#00c48c', TEAL = '#0d9488'
 
@@ -1755,7 +1756,7 @@ More on how it works: [WhatsApp shared inbox for teams](/whatsapp-shared-inbox).
   },
 ]
 
-export const POSTS: BlogPost[] = [...SMS_AUTOMATION_POSTS, ...BUSINESS_NUMBER_POSTS, ...STORY_POSTS, ...AI_AGENT_POSTS, ...AUTOMATION_POSTS_2, ...POWERS_POSTS, ...AUTOMATION_POSTS, ...FEATURE_POSTS, ...INDUSTRY_POSTS_2, ...INDUSTRY_POSTS, ...LATEST_POSTS, ...EARLIER_POSTS]
+export const POSTS: BlogPost[] = [...PHONE_NUMBER_POSTS_2, ...SMS_AUTOMATION_POSTS, ...BUSINESS_NUMBER_POSTS, ...STORY_POSTS, ...AI_AGENT_POSTS, ...AUTOMATION_POSTS_2, ...POWERS_POSTS, ...AUTOMATION_POSTS, ...FEATURE_POSTS, ...INDUSTRY_POSTS_2, ...INDUSTRY_POSTS, ...LATEST_POSTS, ...EARLIER_POSTS]
 
 export function getPost(slug: string): BlogPost | undefined {
   return POSTS.find(p => p.slug === slug)
