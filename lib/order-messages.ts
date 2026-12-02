@@ -59,6 +59,30 @@ export function isStaleOrderMessage(saved: string, businessName?: string | null)
   return LEGACY_DEFAULTS.has(normaliseTemplate(saved, businessName || undefined))
 }
 
+/** How long after an order is placed a "thanks for your order" is still news. */
+export const THANKS_WINDOW_HOURS = 48
+
+/**
+ * Is it too late for the "thanks for your order" text (processing, on hold)?
+ * It's for an order that has just been placed. Not when:
+ *   • money has been refunded on it: a partial refund leaves an unshipped
+ *     Shopify order "processing", so the refund looked like a new order and
+ *     the customer was thanked for it; or
+ *   • Colvy is seeing the order for the first time long after it was placed
+ *     (an order from before the store was connected, edited or refunded now).
+ * An order Colvy has already seen (on hold, then paid) can still be thanked.
+ */
+export function thanksTooLate(
+  o: { status: string; createdAt?: string | null; refundedTotal?: number | null },
+  opts: { seenBefore: boolean; now?: number },
+): boolean {
+  if (o.status !== 'processing' && o.status !== 'on-hold') return false
+  if (Math.abs(Number(o.refundedTotal) || 0) > 0) return true
+  if (opts.seenBefore) return false
+  const placed = Date.parse(String(o.createdAt || ''))
+  return Number.isFinite(placed) && (opts.now ?? Date.now()) - placed > THANKS_WINDOW_HOURS * 3_600_000
+}
+
 export type CompletedKey = 'completed' | 'completed_no_tracking' | 'completed_pickup'
 
 /** A shipping method that means the customer collects the order themselves. */

@@ -15,8 +15,8 @@ import { deliverAutomatedMessage } from '@/lib/channel-fallback'
 import { linkContactIdentity, linkedContacts } from '@/lib/identity'
 import { attributeOrderToLinks } from '@/lib/link-attribution'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
-import { claimEvent, claimOrderAnnouncement, orderAlertVerb } from '@/lib/order-alerts'
-import { DEFAULT_ORDER_MESSAGES, isStaleOrderMessage, withCompletedFallbacks, isPickupMethod, completedKey, trackingAlreadySent, withReviewLine, reviewRequestsOn, withTracking, type Parcel } from '@/lib/order-messages'
+import { claimEvent, claimOrderAnnouncement, orderAlertVerb, orderSeenBefore } from '@/lib/order-alerts'
+import { DEFAULT_ORDER_MESSAGES, isStaleOrderMessage, thanksTooLate, withCompletedFallbacks, isPickupMethod, completedKey, trackingAlreadySent, withReviewLine, reviewRequestsOn, withTracking, type Parcel } from '@/lib/order-messages'
 import { findCustomerGoogleReview } from '@/lib/review-match'
 import { logEnquiryReopened } from '@/lib/conversation-timeline'
 import { customerNoticeHeld } from '@/lib/order-notify'
@@ -228,6 +228,10 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
   // ── Once per (order, status): the thread line + team alert ────────────────
   // Claimed up front, so two deliveries a second apart can't both post it
   // (the unique index lets one through; see the WooCommerce webhook).
+  // Whether an earlier status of this order was handled, read before this
+  // event records its own (the thank-you rule below).
+  const earlierStatus = status === 'processing' || status === 'on-hold'
+    ? await orderSeenBefore(db, companyId, dupeKey.order_id, status) : true
   const { data: seenBefore } = await db.from('order_chat_events').select('id').match(dupeKey).maybeSingle()
   let seenEvent: any = seenBefore
   if (!seenEvent && !(await claimEvent(db, companyId, dupeKey.order_id, status, { conversation_id: conv.id }))) seenEvent = { id: 'claimed' }
@@ -276,6 +280,8 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
   const isNewOrderStatus = THANKYOU.includes(status)
   let shouldSend = !seenEvent && !!template && (cfg.enabled || isNewOrderStatus)
   if (shouldSend && o.isPos) shouldSend = false   // bought in person — no SMS
+  // A refund, or an old order first seen now, isn't a new order to thank them for.
+  if (shouldSend && thanksTooLate({ status, createdAt: o.createdAt, refundedTotal: o.refundedTotal }, { seenBefore: earlierStatus })) shouldSend = false
   // At most one message per bucket per contact per hour (paid SMS).
   if (shouldSend) {
     try {

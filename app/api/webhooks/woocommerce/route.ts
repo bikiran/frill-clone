@@ -10,9 +10,9 @@ import { WebhookService } from '@/lib/webhook-service'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
 import { logWebhookEvent } from '@/lib/webhook-log'
 import { upsertWooOrder } from '@/lib/orders-sync'
-import { claimEvent, claimOrderAnnouncement, inStoreLabel, orderAlertVerb, wooPushIcon } from '@/lib/order-alerts'
+import { claimEvent, claimOrderAnnouncement, inStoreLabel, orderAlertVerb, orderSeenBefore, wooPushIcon } from '@/lib/order-alerts'
 import { wooDateToISO } from '@/lib/orders'
-import { DEFAULT_ORDER_MESSAGES, isStaleOrderMessage, withCompletedFallbacks, isPickupMethod, completedKey, trackingAlreadySent, withReviewLine, reviewRequestsOn } from '@/lib/order-messages'
+import { DEFAULT_ORDER_MESSAGES, isStaleOrderMessage, thanksTooLate, withCompletedFallbacks, isPickupMethod, completedKey, trackingAlreadySent, withReviewLine, reviewRequestsOn } from '@/lib/order-messages'
 import { findCustomerGoogleReview } from '@/lib/review-match'
 import { logEnquiryReopened } from '@/lib/conversation-timeline'
 import { notifyWaitlist, resolveWaitlistSettings } from '@/lib/waitlist'
@@ -422,6 +422,10 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
   // "seen it?" check here (the marker was only written at the end), so the
   // thread line, the bell row and the customer's message could go out twice.
   // The unique index (V134, V424) lets exactly one delivery through.
+  // Whether an earlier status of this order was handled, read before this
+  // event records its own (the thank-you rule below).
+  const earlierStatus = status === 'processing' || status === 'on-hold'
+    ? await orderSeenBefore(db, companyId, Number(order.id), status) : true
   const { data: seenBefore } = await db.from('order_chat_events').select('id').match(dupeKey).maybeSingle()
   let seenEvent: any = seenBefore
   if (!seenEvent && !(await claimEvent(db, companyId, Number(order.id), status, { conversation_id: conv.id }))) seenEvent = { id: 'claimed' }
@@ -516,6 +520,11 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
       order: order.number || order.id, saleId: pos.saleId, outlet: pos.outlet,
     })
   }
+  // A refund, or an old order first seen now, isn't a new order to thank them for.
+  if (shouldSend && thanksTooLate({
+    status, createdAt: wooDateToISO(order),
+    refundedTotal: (order.refunds || []).reduce((t: number, r: any) => t + Math.abs(parseFloat(r?.total) || 0), 0),
+  }, { seenBefore: earlierStatus })) shouldSend = false
 
   // Rate-limit the customer-facing automation text — each message is a paid
   // SMS. The per-(order,status) dedupe above stops the SAME order re-messaging,
