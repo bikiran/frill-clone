@@ -55,6 +55,25 @@ export async function claimOrderAnnouncement(db: any, companyId: string, wooOrde
   return sale ? claimEvent(db, companyId, 0, `announced_pos:${sale}`) : true
 }
 
+const ORDER_STATUS_WORDS = ['pending', 'processing', 'on-hold', 'completed', 'cancelled', 'refunded', 'failed']
+
+/**
+ * Has Colvy handled this order at another status before (not the one now, and
+ * not the "announced" bookkeeping rows)? Read before this event's own claims.
+ * True when it can't tell, so a thank-you is never held back by a failed read.
+ */
+export async function orderSeenBefore(db: any, companyId: string, orderId: number, status: string): Promise<boolean> {
+  try {
+    const { data, error } = await db.from('order_chat_events').select('id')
+      .eq('company_id', companyId).eq('order_id', orderId)
+      .in('status', ORDER_STATUS_WORDS.filter(s => s !== status)).limit(1)
+    if (error) return true
+    return !!data?.length
+  } catch {
+    return true
+  }
+}
+
 /**
  * Record (company, order, status) in order_chat_events once. True for the one
  * caller that recorded it; false when it was there already or another caller
