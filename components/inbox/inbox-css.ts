@@ -384,6 +384,15 @@ export const INBOX_CSS = `
           .inbox-composer.mcmp-collapsed > :not(.mcmp-bar) { display: none !important; }
           .inbox-composer.mcmp-collapsed .mcmp-bar { display: flex; align-items: center; gap: 8px; }
           .inbox-composer.mcmp-open { max-height: 66%; overflow-y: auto; overscroll-behavior: contain; }
+          /* It scrolls up and down, never sideways: nothing in it may be wider
+             than the screen (the tool row once was, and the whole reply box
+             slid left). */
+          .inbox-composer.mcmp-open { overflow-x: hidden; }
+          /* Being a scroll box, it clipped menus that open above a button.
+             The expiry menus (near its top) open downward, inside it; while
+             the Send menu (at its bottom) is open it may show over the thread. */
+          .inbox-composer .cmp-exp-menu { top: calc(100% + 6px) !important; bottom: auto !important; }
+          .inbox-composer.mcmp-open:has([data-cmp-pop]) { overflow: visible; }
           .inbox-composer.mcmp-open .mcmp-bar { display: none !important; }
           .inbox-composer .cmp-head { gap: 8px; padding: 8px 10px 2px; }
           .inbox-composer .cmp-via { margin-left: auto; min-width: 0; flex: 0 1 auto; }
@@ -722,6 +731,11 @@ export const THREAD_MESSAGES_CSS = `
 [data-theme="dark"] .tn-voice{background:var(--card,#1c1c1f);box-shadow:0 0 0 1px rgba(245,158,11,.18)}
               .chat-msg-row:hover .chat-msg-actions,
               .chat-msg-row .chat-msg-actions.pinned { opacity: 1 !important; pointer-events: auto !important; }
+              /* React / reply: two small buttons that sit just above the bubble.
+                 A phone's 36px minimum for buttons made the pill tall enough to
+                 cover the start of the message. */
+              .chat-msg-actions { align-items: center; }
+              .chat-msg-actions button { min-height: 0 !important; min-width: 0 !important; width: 26px; height: 22px; padding: 0 !important; align-items: center; justify-content: center; border-radius: 11px; }
               /* The picker sat 34px above the smiley with a dead gap between them:
                  the cursor left the row on the way up, the row's :hover dropped,
                  and everything vanished before you got there. This invisible
@@ -767,8 +781,12 @@ export const THREAD_MESSAGES_CSS = `
               /* Narrow box (phones, or the middle column on a tablet): tools on
                  their own line, then a full-width Send row. */
               @container (max-width: 470px){
-                .cmp-bar{flex-direction:column;align-items:stretch}
-                .cmp-tools{flex:0 0 auto}
+                /* One column, not wrapping: in a wrapping column each line is as
+                   wide as its widest row, so a row of tools that doesn't wrap
+                   (a phone's scrolling strip) made the reply box wider than
+                   the screen. */
+                .cmp-bar{flex-direction:column;align-items:stretch;flex-wrap:nowrap}
+                .cmp-tools{flex:0 0 auto;width:100%;max-width:100%}
                 .cmp-send{margin-left:0;width:100%}
                 .cmp-send > div:last-child{flex:1 1 auto;display:flex}
                 .cmp-send > div:last-child > button:first-child{flex:1 1 auto}

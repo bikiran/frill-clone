@@ -1178,9 +1178,11 @@ export default function ThreadMessages() {
                 {/* Hover actions: react + reply */}
                 <div className={`chat-msg-actions${showReactPicker === msg.id ? ' pinned' : ''}`} style={{ position: 'absolute', top: -10, [isAgent ? 'left' : 'right']: -8, display: 'flex', gap: 2, background: '#fff', borderRadius: 20, boxShadow: '0 2px 8px rgba(0,0,0,0.12)', padding: '2px 4px', opacity: 0, transition: 'opacity 0.12s', pointerEvents: 'none' } as any}>
                   <button type="button" onClick={() => setShowReactPicker(showReactPicker === msg.id ? null : msg.id)}
-                    style={{ border: 'none', background: 'none', cursor: 'pointer', padding: '2px 4px', color: 'var(--slate)', display: 'inline-flex' }} title="React">{Icon.smile(14)}</button>
+                    style={{ border: 'none', background: 'none', cursor: 'pointer', padding: '2px 4px', color: 'var(--slate)', display: 'inline-flex' }} title="React" aria-label="React">{Icon.smile(14)}</button>
                   <button type="button" onClick={() => { setReplyTo(msg); textareaRef.current?.focus(); if (!mComposerOpen) { setMComposerOpen(true); setTimeout(() => textareaRef.current?.focus(), 30) } }}
-                    style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 12, padding: '2px 4px' }} title="Reply">↩</button>
+                    style={{ border: 'none', background: 'none', cursor: 'pointer', padding: '2px 4px', color: 'var(--slate)', display: 'inline-flex' }} title="Reply" aria-label="Reply">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+                  </button>
                 </div>
 
                 {/* Reaction picker */}
