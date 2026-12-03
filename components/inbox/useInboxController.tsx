@@ -50,7 +50,6 @@ import { Contact, Conversation, Highlight, INBOX_HOUR12, Icon, Message, THREAD_P
 import { composerSubject } from '@/lib/email-subject'
 import { GATED, replyNeedsInbox } from '@/lib/plan-gate'
 import { splitPosCopies } from '@/lib/pos-sale-key'
-import { lastTextedNumber } from '@/lib/reply-number'
 import { phoneKey } from '@/lib/phone'
 import { formatPhone } from '@/lib/command-centre'
 import { colvyMatchesSearch } from '@/lib/colvy-search'
@@ -2071,9 +2070,11 @@ export function useInboxController() {
     if (statusFilter === 'closed') q = q.in('status', ['closed', 'resolved'])
     else q = q.not('status', 'in', '("closed","resolved")')
     const { data } = await q.order('last_message_at', { ascending: false }).limit(convLimitRef.current)
-    const convs = data || []
+    // A conversation merged into another is gone from the list, whichever
+    // folder (filtered here, so the query works before migration V443 too).
+    const convs = (data || []).filter((c: any) => !c.merged_into)
     // If we got a full page back there are probably more to load.
-    setHasMoreConvs(convs.length >= convLimitRef.current)
+    setHasMoreConvs((data || []).length >= convLimitRef.current)
 
     // On first load (desktop), OPEN the top conversation — including its messages
     // and contact — instead of just highlighting it (which left the pane blank).
@@ -2592,28 +2593,26 @@ export function useInboxController() {
 
   // ── Select conversation ────────────────────────────────────────────────────
   const mergeConversation = async (sourceId: string) => {
-    // Merge the picked conversation INTO the currently selected one: move its
-    // messages over, then archive the source.
+    // Merge the picked conversation INTO the currently selected one, on the
+    // server (lib/conversation-merge), which checks every step and says what
+    // went wrong instead of reporting a merge that didn't happen.
     if (!selected?.id || sourceId === selected.id) return
     try {
-      await (supabase as any).from('messages').update({ conversation_id: selected.id }).eq('conversation_id', sourceId)
-      // Its calls too, so they show here and Call rings the number that last called.
-      try { await (supabase as any).from('calls').update({ conversation_id: selected.id }).eq('conversation_id', sourceId) } catch {}
-      await (supabase as any).from('conversations').update({ status: 'resolved', is_archived: true, merged_into: selected.id }).eq('id', sourceId)
-      // Replies go to the number that texted last, of all the messages now
-      // here (lib/reply-number): the merged-in mobile when it was the latest.
-      let merged: any = selected
-      const replyTo = await lastTextedNumber(supabase, selected.id)
-      if (replyTo && phoneKey(replyTo) !== phoneKey((selected as any).sms_number || '')) {
-        await (supabase as any).from('conversations').update({ sms_number: replyTo }).eq('id', selected.id)
-        merged = { ...selected, sms_number: replyTo }
-      }
+      const res = await authFetch('/api/inbox/merge', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetId: selected.id, sourceId }),
+      })
+      const r = await res.json().catch(() => ({}))
+      if (!res.ok || !r?.ok) { showToast('Could not merge: ' + (r?.error || 'try again')); return }
       setShowMergePicker(false)
-      showToast('Conversations merged')
+      showToast(r.followsLater === false
+        ? 'Conversations merged. (Later texts from that number won’t follow it here until the database update V443 is run.)'
+        : 'Conversations merged')
+      setConversations(prev => prev.filter(c => c.id !== sourceId))
       await loadConversations()
-      selectConversation(merged)
+      selectConversation({ ...selected, ...(r.conversation || {}) } as any)
     } catch (e: any) {
-      showToast('Could not merge: ' + e.message)
+      showToast('Could not merge: ' + (e?.message || 'try again'))
     }
   }
 
