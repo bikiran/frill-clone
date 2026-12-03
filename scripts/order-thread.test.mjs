@@ -182,12 +182,15 @@ const { NextRequest } = await import('next/server')
 const { wooIntegrationSecret } = await import('../lib/woo-webhook.ts')
 const { POST } = await import('../app/api/webhooks/woocommerce/route.ts')
 
+// Placed just now (GMT, as WooCommerce sends it): a "thanks for your order"
+// only goes out for an order Colvy sees soon after it's placed.
+const justNow = () => new Date().toISOString().slice(0, 19)
 const wooOrder = (over = {}) => ({
-  id: 9101, number: '1205', status: 'processing', total: '64.90', currency: 'AUD', date_created: '2026-11-30T09:12:00',
+  id: 9101, number: '1205', status: 'processing', total: '64.90', currency: 'AUD', date_created_gmt: justNow(),
   billing: { first_name: 'Dana', last_name: 'Harlow', email: 'dana.harlow@example.test', phone: '0400 555 101', address_1: '1 Test St', city: 'Testville', state: 'VIC', postcode: '3999', country: 'AU' },
   shipping_lines: [{ method_title: 'Flat rate' }],
   line_items: [{ id: 1, name: 'Test Plant', quantity: 1, total: '64.90', product_id: 501 }],
-  payment_method: 'stripe', date_paid: '2026-11-30T09:12:05', meta_data: [],
+  payment_method: 'stripe', date_paid_gmt: justNow(), meta_data: [],
   ...over,
 })
 const deliver = async (order, topic) => {

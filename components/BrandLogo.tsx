@@ -43,6 +43,17 @@ export default function BrandLogo({ brand, size = 44, radius }: { brand: BrandKe
   let mark: React.ReactNode = null
   switch (brand) {
     case 'colvy':
+      // Small (a channel badge on an avatar): the mark alone on a soft coral
+      // tile, like the other channels. The full app icon is a dark square,
+      // which read as a black blot at that size.
+      if (size <= 24) return (
+        <span style={{ ...tile, background: 'color-mix(in srgb, #ff6a4d 13%, #fff)', boxShadow: 'none' }} aria-hidden="true">
+          <svg width={g + 2} height={g + 2} viewBox="0 0 24 24" strokeLinejoin="round" strokeWidth="2.2">
+            <path d="M5 9.4 18.2 5.6v5.6L5 15z" fill="#ff6a4d" stroke="#ff6a4d" />
+            <path d="M7 14.3 19.2 10.8v6.1L7 20.4z" fill="#1f2937" stroke="#1f2937" />
+          </svg>
+        </span>
+      )
       // eslint-disable-next-line @next/next/no-img-element
       mark = <img src="/icon-192.png" alt="" width={g + 4} height={g + 4} style={{ borderRadius: Math.round(g * 0.28), display: 'block' }} />
       break

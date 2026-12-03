@@ -287,8 +287,8 @@ export default function InboxComposer() {
             {/* Bulk expiry — set one expiry for every staged item at once
                 (mirrors the mobile app). Only worth showing for 2+ items. */}
             {((!internalMode && expirable.length > 1) || stagedMedia.length > 3) && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '2px 2px 0' }}>
-                <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--slate)', display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, rowGap: 6, padding: '2px 2px 0' }}>
+                <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--slate)', display: 'inline-flex', alignItems: 'center', gap: 10, whiteSpace: 'nowrap' }}>
                   {stagedMedia.length} attachments
                   {stagedMedia.length > 3 && (
                     <button type="button" onClick={() => { setStagedMedia([]); setStagedExpiry({}) }}
@@ -307,7 +307,7 @@ export default function InboxComposer() {
                     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><polyline points="6 9 12 15 18 9"/></svg>
                   </button>
                   {bulkExpiryOpen && (
-                    <div style={{ position: 'absolute', bottom: '120%', right: 0, width: 180, background: '#fff', borderRadius: 10, border: '1px solid var(--border)', boxShadow: '0 12px 32px rgba(0,0,0,0.14)', zIndex: 60, overflow: 'hidden', padding: '4px 0' }}>
+                    <div className="cmp-exp-menu" style={{ position: 'absolute', bottom: '120%', right: 0, width: 180, background: '#fff', borderRadius: 10, border: '1px solid var(--border)', boxShadow: '0 12px 32px rgba(0,0,0,0.14)', zIndex: 60, overflow: 'hidden', padding: '4px 0' }}>
                       {[['forever', 'Keep forever'], ['1d', '1 day'], ['7d', '7 days'], ['30d', '30 days']].map(([val, label]) => (
                         <button key={val} type="button"
                           onClick={() => { applyBulkExpiry(val); setBulkExpiryOpen(false) }}
@@ -425,7 +425,7 @@ export default function InboxComposer() {
                       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><polyline points="6 9 12 15 18 9"/></svg>
                     </button>
                     {expiryMenuFor === m.id && (
-                      <div style={{ position: 'absolute', bottom: '120%', right: 0, width: 180, background: '#fff', borderRadius: 10, border: '1px solid var(--border)', boxShadow: '0 12px 32px rgba(0,0,0,0.14)', zIndex: 60, overflow: 'hidden', padding: '4px 0' }}>
+                      <div className="cmp-exp-menu" style={{ position: 'absolute', bottom: '120%', right: 0, width: 180, background: '#fff', borderRadius: 10, border: '1px solid var(--border)', boxShadow: '0 12px 32px rgba(0,0,0,0.14)', zIndex: 60, overflow: 'hidden', padding: '4px 0' }}>
                         {[['forever', 'Keep forever'], ['1d', '1 day'], ['7d', '7 days'], ['30d', '30 days']].map(([val, label]) => (
                           <button key={val} type="button"
                             onClick={() => { setStagedExpiry(prev => { const n = { ...prev }; if (val === 'forever') delete n[m.id]; else n[m.id] = val; return n }); setExpiryMenuFor(null) }}
@@ -769,7 +769,7 @@ export default function InboxComposer() {
               </button>
 
               {showChannelMenu && (
-                <div style={{ position: 'absolute', bottom: '120%', right: 0, width: 190, background: '#fff', borderRadius: 12, border: '1px solid var(--border)', boxShadow: '0 12px 32px rgba(0,0,0,0.14)', zIndex: 60, overflow: 'hidden', padding: '4px 0' }}>
+                <div data-cmp-pop style={{ position: 'absolute', bottom: '120%', right: 0, width: 190, background: '#fff', borderRadius: 12, border: '1px solid var(--border)', boxShadow: '0 12px 32px rgba(0,0,0,0.14)', zIndex: 60, overflow: 'hidden', padding: '4px 0' }}>
                   <button type="button" onClick={() => { setShowChannelMenu(false); sendAndClose() }} disabled={sending || (!text.trim() && stagedMedia.length === 0)}
                     style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left', padding: '9px 14px', border: 'none', background: 'none', cursor: 'pointer', fontSize: 13, color: (text.trim() || stagedMedia.length) ? 'var(--ink)' : '#9ca3af', fontWeight: 600 }}>
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>
