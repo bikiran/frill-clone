@@ -816,6 +816,9 @@ export const THREAD_MESSAGES_CSS = `
 .tm-life.go:focus-visible{outline:2px solid color-mix(in srgb,var(--tm-life) 55%,transparent);outline-offset:2px}
 .tm-life-go{flex-shrink:0;margin-top:3px;opacity:.55}
 .tm-life.go:hover .tm-life-go{opacity:.9}
+.tm-life-rcpt{display:inline-flex;align-items:center;gap:5px;flex-shrink:0;padding:5px 10px;border-radius:14px;border:1px solid var(--border);background:var(--white,#fff);color:var(--ink);font-size:11.5px;font-weight:600;cursor:pointer;min-height:0;line-height:1.2}
+.tm-life-rcpt:hover{border-color:var(--slate)}
+.tm-life-rcpt:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
 /* A file in the conversation (components/inbox/FileCard). */
 .tm-file{display:flex;align-items:center;gap:12px;width:min(320px,76vw);max-width:100%;box-sizing:border-box;padding:10px;border-radius:16px;color:inherit;text-decoration:none;transition:background-color .15s,box-shadow .2s,transform .2s}
 .tm-file.on{background:rgba(255,255,255,.16)}

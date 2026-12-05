@@ -36,6 +36,8 @@ import { useInbox } from '@/components/inbox/InboxContext'
 import CouponTicket from '@/components/CouponTicket'
 import FileCard, { withoutFileLines } from '@/components/inbox/FileCard'
 import { readDelivery } from '@/lib/delivery-line'
+import SendReceipt from '@/components/orders/SendReceipt'
+import { useState } from 'react'
 
 export default function ThreadMessages() {
   const {
@@ -52,6 +54,8 @@ export default function ThreadMessages() {
     toggleMsgOriginal, translateMsg, translatingMsgs, updateOrderStatus, user, visibleReadBy,
     wooOrders, setDeliveryView, openOrderInPanel, powersMe,
   } = useInbox()
+  // Send receipt for a Prexty sale line (by Prexty's sale id).
+  const [posReceipt, setPosReceipt] = useState<string | null>(null)
   // Colvy Powers (when the business has it on): a teammate's VIP Crown and
   // status sit next to their name on their messages.
   const pwLive = powersMe?.enabled ? powersMe.live : null
@@ -509,11 +513,13 @@ export default function ThreadMessages() {
               ? String(sm.order_number || (raw.match(/Order\s*#\s*([\w-]+)/i) || [])[1] || (sm.order_id ?? '')).trim()
               : ''
             const openOrder = orderRef ? () => openOrderInPanel(orderRef) : undefined
+            // A Prexty sale Colvy holds the receipt for: email or text it again.
+            const posSaleId = sm.prexty_order && sm.prexty_order_id != null && kind !== 'failed' && companyId ? String(sm.prexty_order_id) : ''
 
             return (
               <div key={msg.id} id={`cmsg-${msg.id}`} data-cmsg="1">
                 {dateDivider}
-                <div style={{ display: 'flex', justifyContent: 'center', padding: '5px 0' }}>
+                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: 6, padding: '5px 0' }}>
                   {/* Grows to the full stream width and wraps to more lines
                       rather than truncating, so the whole cart/order detail
                       is readable. Keeps the rounded-pill look on one line. */}
@@ -537,6 +543,12 @@ export default function ThreadMessages() {
                     </span>
                     {openOrder && <svg className="tm-life-go" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>}
                   </span>
+                  {posSaleId && (
+                    <button type="button" className="tm-life-rcpt" onClick={() => setPosReceipt(posSaleId)} title="Email or text the receipt for this sale">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>
+                      Send receipt
+                    </button>
+                  )}
                 </div>
               </div>
             )
@@ -1228,6 +1240,10 @@ export default function ThreadMessages() {
         <div ref={messagesEndRef} />
       </div>
 
+      {posReceipt && companyId && (
+        <SendReceipt companyId={companyId} target={{ prextyOrderId: posReceipt, conversationId: selected?.id || undefined }}
+          onClose={() => setPosReceipt(null)} onSent={(m: string) => showToast(m)} />
+      )}
       <style>{THREAD_MESSAGES_CSS}</style>
     </>
   )

@@ -592,7 +592,7 @@ function SettingsPanel({ companyId, businessName, settings, onSaved }: { company
         <span style={{ flex: 1, minWidth: 0 }}>
           <span style={{ display: 'block', fontSize: 14, fontWeight: 600, color: 'var(--ink)' }}>Text customers automatically when a linked product is back in stock</span>
           <span style={{ display: 'block', fontSize: 13, color: '#71717a', marginTop: 3, lineHeight: 1.55 }}>
-            Triggered by WooCommerce or Shopify stock updates. Texts only go out 9am–8pm; anything that arrives overnight is sent at 9am.
+            Triggered by WooCommerce, Shopify or Prexty stock updates. Texts only go out 9am–8pm; anything that arrives overnight is sent at 9am.
             Items not listed online are sent with <b>Notify now</b>. If stock changes don't come through, re-register webhooks under Integrations → WooCommerce, or sync the store under Integrations → Shopify.
           </span>
         </span>

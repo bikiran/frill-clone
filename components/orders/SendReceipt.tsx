@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react'
 import { authFetch } from '@/lib/auth-fetch'
 
-type Target = { orderId?: string; wooOrderId?: number | string; key?: string }
+type Target = { orderId?: string; wooOrderId?: number | string; key?: string; prextyOrderId?: string; conversationId?: string }
 type Prep = {
   url: string
   to: { email: string | null; phone: string | null; name: string | null }

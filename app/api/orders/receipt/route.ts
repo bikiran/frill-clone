@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic'
 // order (the same receipt they see in their customer account), as a private
 // link that opens it to view, print or save as a PDF.
 //
-//   POST { companyId, key | orderId | wooOrderId, action: 'prepare' }
+//   POST { companyId, key | orderId | wooOrderId | prextyOrderId, conversationId?, action: 'prepare' }
 //        → { url, to: { email, phone, name }, receipt: { title, number, total… } }
 //   POST { …, action: 'send', channel: 'email' | 'sms', to }
 //
@@ -34,6 +34,11 @@ const first = (name: any) => String(name || '').trim().split(/\s+/)[0] || ''
 async function resolveKey(db: any, companyId: string, b: any): Promise<string | null> {
   if (b.key && parseReceiptKey(b.key)) return String(b.key)
   if (b.orderId && UUID.test(String(b.orderId))) return `shop:${b.orderId}`
+  // A Prexty sale line in a conversation names the sale by Prexty's id.
+  if (b.prextyOrderId != null && String(b.prextyOrderId).trim()) {
+    const { data } = await db.from('prexty_receipts').select('id').eq('company_id', companyId).eq('prexty_order_id', String(b.prextyOrderId).trim().slice(0, 80)).limit(1)
+    return data?.[0]?.id ? `pos:${data[0].id}` : null
+  }
   const n = Number(b.wooOrderId)
   if (Number.isFinite(n) && n > 0) {
     const { data } = await db.from('woocommerce_orders').select('id').eq('company_id', companyId).eq('woo_order_id', n).limit(1)
@@ -96,6 +101,21 @@ export async function POST(req: NextRequest) {
     if (!company) return json({ error: 'Workspace not found.' }, 404)
     const url = receiptUrl(company, receiptToken(companyId, key))
     const who = await recipient(db, companyId, key)
+    // Opened from a conversation (a Prexty sale line): a text goes into that
+    // conversation, and when the sale itself names nobody, it's for that
+    // conversation's customer.
+    if (b.conversationId && UUID.test(String(b.conversationId))) {
+      try {
+        const { data: cv } = await db.from('conversations').select('id, contact_id').eq('id', String(b.conversationId)).eq('company_id', companyId).maybeSingle()
+        if (cv && (!who.contactId || cv.contact_id === who.contactId)) {
+          who.conversationId = cv.id
+          if (!who.contactId && cv.contact_id) {
+            const { data: c } = await db.from('contacts').select('name, email, phone').eq('id', cv.contact_id).eq('company_id', companyId).maybeSingle()
+            Object.assign(who, { contactId: cv.contact_id, email: c?.email || null, phone: c?.phone || null, name: who.name || c?.name || null })
+          }
+        }
+      } catch {}
+    }
     const summary = { title: r.title, number: r.number, total: money(r.totalCents, r.currency), gst: r.gstCents ? money(r.gstCents, r.currency) : null, status: r.status, statusLabel: r.statusLabel, customer: r.customer || who.name }
 
     if (b.action !== 'send') return json({ key, url, to: { email: who.email, phone: who.phone, name: who.name }, receipt: summary })
