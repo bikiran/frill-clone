@@ -41,8 +41,8 @@ const cents = (v: any) => Math.round((Number(v) || 0) * 100)
 const wooName = (o: any) => { const b = o?.billing && typeof o.billing === 'object' ? o.billing : {}; return `${b.first_name || ''} ${b.last_name || ''}`.trim() || o?.customer_name || '' }
 const num = (v: any) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 
-export function parseReceiptKey(key: any): { src: 'woo' | 'shop' | 'pay'; id: string } | null {
-  const m = /^(woo|shop|pay):([A-Za-z0-9-]{1,64})$/.exec(String(key || ''))
+export function parseReceiptKey(key: any): { src: 'woo' | 'shop' | 'pay' | 'pos'; id: string } | null {
+  const m = /^(woo|shop|pay|pos):([A-Za-z0-9-]{1,64})$/.exec(String(key || ''))
   return m ? { src: m[1] as any, id: m[2] } : null
 }
 
@@ -119,6 +119,39 @@ export async function buildReceipt(db: any, companyId: string, key: string, owne
       status, statusLabel: { paid: 'Paid', unpaid: 'Not paid yet', refunded: 'Refunded', cancelled: 'Cancelled' }[status],
       paymentMethod: d.payment_method_title ? String(d.payment_method_title).slice(0, 60) : null, paidAt: d.date_paid || (pos ? o.order_date : null),
       where: pos ? `In store${o.pos_outlet ? ` at ${String(o.pos_outlet).slice(0, 60)}` : ''}` : 'Online order', shopUrl, cardReceiptUrl: null,
+    }
+  }
+
+  // A sale rung up on Prexty POS and sent straight to Colvy (prexty_receipts,
+  // V437; GST, discount and payments in `detail`, V444). Text receipt.
+  if (k.src === 'pos') {
+    const { data: o } = await db.from('prexty_receipts').select('*').eq('id', k.id).eq('company_id', companyId).maybeSingle()
+    if (!o) return null
+    if (contact && o.contact_id !== contact.id) return null
+    const d = o.detail && typeof o.detail === 'object' ? o.detail : {}
+    const lines: ReceiptLine[] = (Array.isArray(o.items) ? o.items : []).map((i: any) => {
+      const qty = Number(i.qty) || 1
+      const t = num(i.total) ?? (num(i.price) == null ? null : Number(i.price) * qty)
+      return { name: String(i.name || 'Item').slice(0, 120), qty, cents: t == null ? null : cents(t) }
+    })
+    const adjustments: { label: string; cents: number }[] = []
+    if (Number(d.discount) > 0) adjustments.push({ label: 'Discount', cents: -cents(d.discount) })
+    for (const a of Array.isArray(d.adjustments) ? d.adjustments : []) {
+      if (Number(a?.amount)) adjustments.push({ label: String(a.label || 'Adjustment').slice(0, 60), cents: cents(a.amount) })
+    }
+    const st = String(o.status || '').toLowerCase()
+    const status: PortalReceipt['status'] = /refund/.test(st) ? 'refunded' : /cancel|void/.test(st) ? 'cancelled' : 'paid'
+    const gst = num(d.tax)
+    const pays = (Array.isArray(d.payments) ? d.payments : []).map((p: any) => String(p?.method || '').trim()).filter(Boolean)
+    const business = await businessOf(db, companyId)
+    return {
+      title: business.abn && gst && gst > 0 ? 'Tax invoice' : 'Receipt',
+      number: String(o.sale_no || o.prexty_order_id), ref: null,
+      date: o.sold_at || o.created_at, business, customer: contact?.name || d.customer_name || null,
+      lines, adjustments, totalCents: cents(o.total), currency: String(o.currency || 'AUD').toUpperCase(), gstCents: gst ? cents(gst) : null,
+      status, statusLabel: { paid: 'Paid', unpaid: 'Not paid yet', refunded: 'Refunded', cancelled: 'Cancelled' }[status],
+      paymentMethod: pays.length ? Array.from(new Set(pays)).join(', ').slice(0, 60) : null, paidAt: o.sold_at || null,
+      where: `In store${o.outlet_name ? ` at ${String(o.outlet_name).slice(0, 60)}` : ''}`, shopUrl: null, cardReceiptUrl: null,
     }
   }
 

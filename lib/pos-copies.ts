@@ -398,40 +398,65 @@ export function storedMatch(row: any): PosMatch | null {
 }
 
 
+/** What a Prexty receipt shows beyond its lines (V444 `detail`): GST, discount, payments. */
+export type PrextyReceiptDetail = {
+  subtotal?: number | null
+  tax?: number | null
+  discount?: number | null
+  adjustments?: { label: string; amount: number }[]
+  payments?: { method: string; amount: number | null }[]
+  customer_name?: string | null
+}
+
 /**
  * Keep a sale Prexty's webhook sent (V437), walk-ins included, so a WooCommerce
- * copy without the tag can be matched back to it. Best-effort: never throws.
+ * copy without the tag can be matched back to it, and so it can be texted as a
+ * receipt (lib/receipt-text). Returns the row's id, or null. Best-effort:
+ * never throws. Before V444 (no detail / contact_id columns) it keeps the sale
+ * without them.
  */
 export async function recordPrextyReceipt(db: any, companyId: string, r: {
   orderId: any; orderNo: any; status?: string | null; total?: any; currency?: string | null
-  items?: { name?: string; qty?: number; price?: number; sku?: string | null }[]
+  items?: { name?: string; qty?: number; price?: number; total?: number | null; sku?: string | null }[]
   outletId?: any; outletName?: any; locationId?: string | null; createdAt?: any; walkIn?: boolean
-}): Promise<boolean> {
+  detail?: PrextyReceiptDetail | null; contactId?: string | null
+}): Promise<string | null> {
   const id = str(r.orderId || r.orderNo)
-  if (!companyId || !id) return false
+  if (!companyId || !id) return null
   // Only a timestamp with its time zone is trusted: "2026-11-15 10:14:00" from
   // Prexty is shop time, and read on a UTC server it would be 11 hours out.
   // Otherwise now, as the webhook fires when the sale is rung up.
   const raw = str(r.createdAt)
   const zoned = /([zZ]|[+-]\d{2}:?\d{2})$/.test(raw) ? Date.parse(raw) : NaN
-  const items = (r.items || []).map(i => ({ name: str(i.name) || 'Item', qty: Number(i.qty) || 1, price: Number(i.price) || 0, sku: str(i.sku) || null }))
+  const items = (r.items || []).map(i => {
+    const lineTotal = i.total != null && Number.isFinite(Number(i.total)) ? Number(i.total) : null
+    return { name: str(i.name) || 'Item', qty: Number(i.qty) || 1, price: Number(i.price) || 0, sku: str(i.sku) || null, ...(lineTotal != null ? { total: lineTotal } : {}) }
+  })
+  const row: Record<string, any> = {
+    company_id: companyId,
+    prexty_order_id: id,
+    sale_no: str(r.orderNo) || id,
+    status: str(r.status).toLowerCase() || null,
+    total: r.total != null && r.total !== '' && Number.isFinite(Number(r.total)) ? Number(r.total) : null,
+    currency: str(r.currency) || null,
+    units: items.length ? items.reduce((n, i) => n + i.qty, 0) : null,
+    items,
+    outlet_id: str(r.outletId) || null,
+    outlet_name: str(r.outletName) || null,
+    location_id: r.locationId || null,
+    walk_in: !!r.walkIn,
+    ...(Number.isFinite(zoned) ? { sold_at: new Date(zoned).toISOString() } : {}),
+    updated_at: new Date().toISOString(),
+  }
+  const extra: Record<string, any> = {
+    ...(r.detail ? { detail: r.detail } : {}),
+    ...(r.contactId ? { contact_id: r.contactId } : {}),
+  }
+  const save = (fields: Record<string, any>) => db.from('prexty_receipts')
+    .upsert(fields, { onConflict: 'company_id,prexty_order_id' }).select('id').maybeSingle()
   try {
-    const { error } = await db.from('prexty_receipts').upsert({
-      company_id: companyId,
-      prexty_order_id: id,
-      sale_no: str(r.orderNo) || id,
-      status: str(r.status).toLowerCase() || null,
-      total: r.total != null && r.total !== '' && Number.isFinite(Number(r.total)) ? Number(r.total) : null,
-      currency: str(r.currency) || null,
-      units: items.length ? items.reduce((n, i) => n + i.qty, 0) : null,
-      items,
-      outlet_id: str(r.outletId) || null,
-      outlet_name: str(r.outletName) || null,
-      location_id: r.locationId || null,
-      walk_in: !!r.walkIn,
-      ...(Number.isFinite(zoned) ? { sold_at: new Date(zoned).toISOString() } : {}),
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'company_id,prexty_order_id' })
-    return !error
-  } catch { return false }
+    let res = await save({ ...row, ...extra })
+    if (res.error && Object.keys(extra).length && /detail|contact_id/.test(String(res.error.message || ''))) res = await save(row)
+    return res.error ? null : (res.data?.id || null)
+  } catch { return null }
 }

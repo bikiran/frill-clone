@@ -223,6 +223,7 @@ export default function PrextyIntegration() {
                 'Colvy checks the key against Prexty’s live customers API.',
                 'Each customer’s spend and order history show in their chat.',
                 'Add the order webhook to Prexty and new orders land in the right conversation, matched by email or phone, with the outlet shown.',
+                'Paste the same webhook address into Prexty (Integrated Apps, then Colvy) and the register gets a Text receipt button: the customer is texted a link to their receipt from your business number.',
               ].map((t, i) => (
                 <li key={i} className="flex gap-2.5"><span className="mt-0.5" style={{ color: 'var(--coral)' }}><Icon name="check" size={15} /></span><span>{t}</span></li>
               ))}

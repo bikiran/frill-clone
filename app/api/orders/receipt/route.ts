@@ -1,16 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCompanyAccess } from '@/lib/company-access'
 import { audit } from '@/lib/activity-logging'
-import { internalHeaders } from '@/lib/internal-call'
 import { sendCustomerEmail } from '@/lib/customer-email'
 import { isExternalSendBlocked } from '@/lib/demo-guard'
 import { hidesPoweredBy } from '@/lib/branding'
-import { shortenUrl } from '@/lib/short-link'
 import { checkBurst } from '@/lib/rate-limit'
 import { portalDb, accountLink, contactsFor, parseIdentifier } from '@/lib/portal/auth'
 import { buildReceipt, parseReceiptKey } from '@/lib/portal/receipts'
 import { receiptToken, receiptUrl } from '@/lib/portal/receipt-link'
 import { receiptEmailHtml } from '@/lib/booking-email'
+import { textReceipt } from '@/lib/receipt-text'
 
 export const dynamic = 'force-dynamic'
 
@@ -52,6 +51,13 @@ async function recipient(db: any, companyId: string, key: string): Promise<{ ema
       const { data: o } = await db.from('woocommerce_orders').select('customer_email, billing, contact_id').eq('id', k.id).eq('company_id', companyId).maybeSingle()
       const bl = o?.billing && typeof o.billing === 'object' ? o.billing : {}
       Object.assign(out, { email: o?.customer_email || bl.email || null, phone: bl.phone || null, name: `${bl.first_name || ''} ${bl.last_name || ''}`.trim() || null, contactId: o?.contact_id || null })
+    } else if (k.src === 'pos') {
+      const { data: o } = await db.from('prexty_receipts').select('contact_id, detail').eq('id', k.id).eq('company_id', companyId).maybeSingle()
+      if (o?.contact_id) {
+        out.contactId = o.contact_id
+        const { data: c } = await db.from('contacts').select('name, email, phone').eq('id', o.contact_id).eq('company_id', companyId).maybeSingle()
+        Object.assign(out, { email: c?.email || null, phone: c?.phone || null, name: c?.name || o?.detail?.customer_name || null })
+      }
     } else if (k.src === 'shop') {
       const { data: o } = await db.from('orders').select('customer_name, customer_email, customer_phone, contact_id').eq('id', k.id).eq('company_id', companyId).maybeSingle()
       Object.assign(out, { email: o?.customer_email || null, phone: o?.customer_phone || null, name: o?.customer_name || null, contactId: o?.contact_id || null })
@@ -120,18 +126,9 @@ export async function POST(req: NextRequest) {
       ok = await sendCustomerEmail(db, company, { to, subject: `Your ${word} ${r.number} from ${business}`, text, html }).catch(() => false)
       if (!ok) error = 'The email didn’t send. Check the email settings, or copy the link instead.'
     } else {
-      let link = url
-      try { const s = await shortenUrl(url, { companyId, conversationId: who.conversationId || undefined, kind: 'receipt' }); if (s) link = s } catch {}
-      const text = `Hi ${name || 'there'}, here's your ${word} ${r.number} from ${business} (${summary.total}): ${link}`
-      try {
-        const res = await fetch(`${req.nextUrl.origin}/api/telnyx/sms/send`, {
-          method: 'POST', headers: internalHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ companyId, conversationId: who.conversationId || undefined, to, text, senderName: business }),
-        })
-        const d: any = await res.json().catch(() => ({}))
-        ok = res.ok && d?.ok !== false
-        if (!ok) error = d?.optedOut ? 'This customer has opted out of texts. Email it or copy the link.' : (d?.error || `The text didn’t send (${res.status}).`)
-      } catch (e: any) { error = e?.message || 'The text didn’t send.' }
+      const t = await textReceipt(db, { company, key, to, name: name || null, conversationId: who.conversationId, origin: req.nextUrl.origin })
+      ok = t.ok
+      if ('error' in t) error = t.optedOut ? 'This customer has opted out of texts. Email it or copy the link.' : t.error
     }
     await audit(req, db, companyId, 'receipt_sent', `${ok ? 'Sent' : 'Couldn’t send'} ${word} ${r.number} by ${channel === 'sms' ? 'text' : 'email'} to ${to}`, { key, channel, delivered: ok }).catch(() => {})
     if (!ok) return json({ error }, 502)
