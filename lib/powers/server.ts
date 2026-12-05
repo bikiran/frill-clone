@@ -351,7 +351,9 @@ async function payReplies(db: any, companyId: string, st: PowersState, convIds: 
   const [{ data: msgs }, { data: convs }] = await Promise.all([
     db.from('messages').select('id, conversation_id, sender_type, sender_id, content, is_internal, metadata, created_at')
       .in('conversation_id', convIds).gt('created_at', week).order('created_at', { ascending: true }).limit(4000),
-    db.from('conversations').select('id, is_spam, merged_into').eq('company_id', companyId).in('id', convIds),
+    // '*': a column list naming merged_into fails as a whole wherever that
+    // column doesn't exist yet (COLVY_V443), and no reply was ever paid.
+    db.from('conversations').select('*').eq('company_id', companyId).in('id', convIds),
   ])
   const real = new Set<string>((convs || []).filter((c: any) => !c.is_spam && !c.merged_into).map((c: any) => c.id))
   for (const c of creditReplies((msgs || []).filter((m: any) => real.has(m.conversation_id)))) {

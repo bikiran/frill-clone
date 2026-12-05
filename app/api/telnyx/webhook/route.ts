@@ -681,7 +681,9 @@ export async function POST(req: NextRequest) {
           if (contactId) {
             try {
               const { data: latest } = await db.from('conversations')
-                .select('id, merged_into').eq('company_id', companyId).eq('contact_id', contactId)
+                // '*': a column list naming merged_into fails wherever that
+                // column doesn't exist yet (COLVY_V443).
+                .select('*').eq('company_id', companyId).eq('contact_id', contactId)
                 .order('last_message_at', { ascending: false }).limit(1).maybeSingle()
               // One merged away leads to the conversation it was merged into.
               const conv = latest?.merged_into ? await followMerged(db, companyId, latest) : latest

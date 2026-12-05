@@ -134,8 +134,11 @@ export async function POST(req: NextRequest) {
         // threads depending on which was touched last. A call belongs with the
         // phone conversation: prefer an SMS / phone thread (or one on this
         // number), then the latest of the rest.
+        // select('*'), not a column list: a list naming merged_into fails as a
+        // whole wherever that column doesn't exist yet (COLVY_V443), and the
+        // caller then got a new conversation for every call.
         const { data: convs } = await db.from('conversations')
-          .select('id, channel, sms_number, last_message_at, merged_into').eq('company_id', companyId).or(ors.join(','))
+          .select('*').eq('company_id', companyId).or(ors.join(','))
           .order('last_message_at', { ascending: false }).limit(10)
         const list = (convs || []) as any[]
         const phoneThread = list.find(c => ['sms', 'phone'].includes(String(c.channel || '').toLowerCase())
