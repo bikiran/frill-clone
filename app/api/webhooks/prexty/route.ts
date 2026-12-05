@@ -7,6 +7,8 @@ import { emitIntegrationEvent } from '@/lib/integration-events'
 import { outletRouting, locationForOutlet, locationName } from '@/lib/prexty-outlets'
 import { recordPrextyReceipt } from '@/lib/pos-copies'
 import { claimEvent } from '@/lib/order-alerts'
+import { textReceipt } from '@/lib/receipt-text'
+import { phoneKey, toE164 } from '@/lib/phone'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,6 +27,13 @@ const admin = () => createClient(
 // because Prexty's exact webhook shape isn't fixed yet — every field Colvy needs
 // (order id/number, status, total, outlet, customer email/phone) is picked from
 // the common carriers.
+//
+// Text receipt (event "receipt.text"): the register's Text receipt button sends
+// the sale with { text_receipt: { to: <mobile> } }. The sale is kept as usual,
+// and the customer is texted a private link to their receipt (lib/receipt-text,
+// the same text as Send receipt), into their conversation. The answer says
+// whether it went: { ok: true, sent, receipt, error? }. No team alert for it:
+// the person who tapped the button is at the counter.
 
 function pick(obj: any, ...keys: string[]) {
   for (const k of keys) {
@@ -34,6 +43,7 @@ function pick(obj: any, ...keys: string[]) {
   return null
 }
 const digits = (s: any) => String(s || '').replace(/\D/g, '')
+const num = (v: any): number | null => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 
 // Every delivery from a recognised store gets a 200 with ok: true, even when
 // there was nothing for Colvy to do with it (handled: false, and why) or Colvy
@@ -147,7 +157,7 @@ export async function POST(req: NextRequest) {
 
     const cust = body?.customer || body?.buyer || body?.client || body
     const email = (pick(cust, 'email', 'emailAddress', 'customer_email') || pick(body, 'email', 'customer_email') || '').toString().toLowerCase() || null
-    const phone = pick(cust, 'mobile', 'phone', 'phoneNumber', 'customer_phone') || pick(body, 'mobile', 'phone', 'customer_phone') || null
+    let phone = pick(cust, 'mobile', 'phone', 'phoneNumber', 'customer_phone') || pick(body, 'mobile', 'phone', 'customer_phone') || null
     const custName = pick(cust, 'name', 'fullName', 'customer_name')
       || [pick(cust, 'firstname', 'first_name'), pick(cust, 'lastname', 'last_name')].filter(Boolean).join(' ')
       || null
@@ -158,9 +168,32 @@ export async function POST(req: NextRequest) {
       name: pick(it, 'name', 'product_name', 'title') || 'Item',
       qty: Number(pick(it, 'qty', 'quantity', 'count')) || 1,
       price: Number(pick(it, 'price', 'unit_price', 'total', 'amount')) || 0,
+      total: num(pick(it, 'line_total', 'total', 'subtotal')),
       sku: pick(it, 'sku', 'code', 'product_code', 'barcode'),
     }))
+    // What the receipt shows beyond its lines (lib/portal/receipts 'pos').
+    const pays: any[] = Array.isArray(body?.payments) ? body.payments : []
+    const detail = {
+      subtotal: num(pick(body, 'subtotal', 'sub_total')),
+      tax: num(pick(body, 'tax', 'total_tax', 'gst', 'vat')),
+      discount: num(pick(body, 'discount', 'total_discount', 'discount_amount')),
+      adjustments: (Array.isArray(body?.adjustments) ? body.adjustments : [])
+        .map((a: any) => ({ label: String(pick(a, 'label', 'name') || 'Adjustment').slice(0, 60), amount: Number(pick(a, 'amount', 'total')) || 0 }))
+        .filter((a: any) => a.amount),
+      payments: pays.map((p: any) => ({ method: String(pick(p, 'method', 'name', 'payment_type', 'type') || '').slice(0, 40), amount: num(pick(p, 'amount', 'total')) }))
+        .filter((p: any) => p.method),
+      customer_name: custName,
+    }
 
+    // Text receipt: the mobile the customer gave at the counter.
+    const isReceiptText = evt === 'receipt.text' || !!body?.text_receipt
+    const textTo = isReceiptText ? String(pick(body, 'text_receipt.to', 'text_receipt.mobile') || phone || '').trim() : ''
+    const textE164 = textTo ? toE164(textTo) : ''
+    if (isReceiptText && !/^\+614\d{8}$/.test(textE164)) {
+      return NextResponse.json({ ok: true, sent: false, error: 'Enter the customer’s Australian mobile number (04…).' })
+    }
+
+    if (isReceiptText && phoneKey(phone) !== phoneKey(textE164)) phone = textE164
     await logWebhookEvent({ source: 'prexty', eventType: evt || 'order', companyId, payload: { orderId, orderNo, status, total, outletId, email, phone } })
 
     // The shop the sale was rung up at, as a Colvy location (lib/prexty-outlets):
@@ -175,8 +208,12 @@ export async function POST(req: NextRequest) {
 
     // Keep the receipt, walk-ins included, so its WooCommerce copy can be
     // matched back to it when Prexty's tag is missing (lib/pos-copies).
+    let receiptId: string | null = null
     if (orderId || orderNo) {
-      await recordPrextyReceipt(db, companyId, { orderId, orderNo, status, total, currency, items, outletId, outletName, locationId: shopLoc, createdAt, walkIn: !email && !phone })
+      receiptId = await recordPrextyReceipt(db, companyId, { orderId, orderNo, status, total, currency, items, outletId, outletName, locationId: shopLoc, createdAt, walkIn: !email && !phone, detail })
+    }
+    if (isReceiptText && !receiptId) {
+      return NextResponse.json({ ok: true, sent: false, error: 'The sale needs its id or receipt number to be texted.' })
     }
 
     if (!orderId && !email && !phone) {
@@ -266,7 +303,7 @@ export async function POST(req: NextRequest) {
     // One sale, one alert: the receipt is claimed the same way its WooCommerce
     // copy claims it (lib/order-alerts), so whichever arrives first announces
     // the sale and the other stays quiet. A status change still alerts.
-    const announce = changed || (isNew && (!orderNo || await claimEvent(db, companyId, 0, `announced_pos:${String(orderNo).trim().slice(0, 80)}`)))
+    const announce = !isReceiptText && (changed || (isNew && (!orderNo || await claimEvent(db, companyId, 0, `announced_pos:${String(orderNo).trim().slice(0, 80)}`))))
 
     if (isNew || changed) {
       await db.from('conversations').update({
@@ -300,6 +337,19 @@ export async function POST(req: NextRequest) {
     }
 
     db.from('prexty_integrations').update({ last_synced_at: new Date().toISOString() }).eq('company_id', companyId).then(() => {}, () => {})
+
+    if (isReceiptText && receiptId) {
+      // The receipt belongs to this customer (their account can show it too).
+      if (contact?.id) { try { await db.from('prexty_receipts').update({ contact_id: contact.id }).eq('id', receiptId).eq('company_id', companyId) } catch {} }
+      // A double tap sends it once; tapping again a couple of minutes later resends.
+      const fresh = await claimEvent(db, companyId, 0, `receipt_text:${receiptId}:${phoneKey(textE164)}:${Math.floor(Date.now() / 120_000)}`)
+      if (!fresh) return NextResponse.json({ ok: true, sent: true, deduped: true, receipt: orderNo, conversationId: conv.id })
+      const { data: company } = await db.from('companies').select('*').eq('id', companyId).maybeSingle()
+      const t = await textReceipt(db, { company, key: `pos:${receiptId}`, to: textE164, name: custName || contact?.name || null, conversationId: conv.id, origin: new URL(req.url).origin })
+      return NextResponse.json(t.ok
+        ? { ok: true, sent: true, receipt: t.number, conversationId: conv.id }
+        : { ok: true, sent: false, optedOut: !!(t as any).optedOut, error: (t as any).error, conversationId: conv.id })
+    }
 
     return NextResponse.json({ ok: true, conversationId: conv.id, order: orderNo, deduped: !isNew && !changed })
   } catch (e: any) {
