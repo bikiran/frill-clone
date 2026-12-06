@@ -10,6 +10,7 @@ import { WebhookService } from '@/lib/webhook-service'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
 import { logWebhookEvent } from '@/lib/webhook-log'
 import { upsertWooOrder } from '@/lib/orders-sync'
+import { upsertOrderLine } from '@/lib/order-line'
 import { claimEvent, claimOrderAnnouncement, inStoreLabel, orderAlertVerb, orderSeenBefore, wooPushIcon } from '@/lib/order-alerts'
 import { wooDateToISO } from '@/lib/orders'
 import { DEFAULT_ORDER_MESSAGES, isStaleOrderMessage, thanksTooLate, withCompletedFallbacks, isPickupMethod, completedKey, trackingAlreadySent, withReviewLine, reviewRequestsOn } from '@/lib/order-messages'
@@ -430,31 +431,19 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
   let seenEvent: any = seenBefore
   if (!seenEvent && !(await claimEvent(db, companyId, Number(order.id), status, { conversation_id: conv.id }))) seenEvent = { id: 'claimed' }
   if (!seenEvent && !posCopy) {
-    // If an order message already exists for this order (from an earlier
-    // status), UPDATE it in place so the thread shows the current status
-    // instead of leaving a stale "pending" line behind. Then also post the
-    // transition, so the history is visible.
-    const { data: priorOrderMsgs } = await db.from('messages')
-      .select('id, metadata').eq('conversation_id', conv.id)
-    const priorOrderMsg = (priorOrderMsgs || []).find((m: any) => m.metadata?.order_event && String(m.metadata?.order_id) === String(order.id))
+    // One line per order, updated in place as its status changes, so the
+    // thread shows the current status instead of a stale "pending" line.
+    // Two deliveries at once post it once (lib/order-line).
     // An in-store sale names its receipt and shop: "In-store sale R49971 at
     // Roxy Aquarium Somerton · Order #125043 · $31.84".
     const orderLine = pos.isPos
       ? `In-store sale${pos.saleId ? ` ${pos.saleId}` : ''}${posShop ? ` at ${posShop}` : ''} · Order #${order.number || order.id} · $${order.total}`
       : `Order #${order.number || order.id} — ${badgeStatus || 'received'} · $${order.total}`
     const posMeta = pos.isPos ? { pos: 'prexty', pos_sale_id: pos.saleId || null, pos_outlet: pos.outlet || null, location_id: posLoc, shop: posShop } : {}
-    if (priorOrderMsg) {
-      await db.from('messages').update({
-        content: orderLine,
-        metadata: { ...(priorOrderMsg.metadata || {}), status: badgeStatus, ...posMeta },
-      }).eq('id', priorOrderMsg.id)
-    } else {
-      await db.from('messages').insert({
-        conversation_id: conv.id, company_id: companyId, sender_type: 'system',
-        content: orderLine,
-        metadata: { order_event: true, order_id: order.id, status: badgeStatus, ...posMeta },
-      })
-    }
+    const { hadLine } = await upsertOrderLine(db, {
+      companyId, conversationId: conv.id, orderId: order.id, content: orderLine,
+      metadata: { order_event: true, order_id: order.id, status: badgeStatus, ...posMeta },
+    })
     // Title the alert by what actually happened, so an in-store sale, a
     // website order and a fulfilment read differently at a glance: "In-store
     // sale R50270 at Roxy Aquarium Somerton", "Online order" (with the
@@ -467,7 +456,7 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
     // a second time, in the bell and on the phones.
     const firstAlert = await claimOrderAnnouncement(db, companyId, order.id, pos.isPos ? pos.saleId : null)
     // badgeStatus: never a spurious negative (Afterpay's pending → cancelled → processing).
-    const orderVerb = orderAlertVerb({ firstAlert, hadOrderLine: !!priorOrderMsg, status: firstAlert ? status : badgeStatus, isPos: pos.isPos, inStore: inStoreLabel(pos, posShop) })
+    const orderVerb = orderAlertVerb({ firstAlert, hadOrderLine: hadLine, status: firstAlert ? status : badgeStatus, isPos: pos.isPos, inStore: inStoreLabel(pos, posShop) })
     // notifyCompany writes the in-app bell row and pushInboundMessage the
     // phones' alert: the same one alert, both or neither. Mirroring the order
     // onto the Orders board below stays quiet.

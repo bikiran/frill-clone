@@ -37,6 +37,7 @@ import CouponTicket from '@/components/CouponTicket'
 import FileCard, { withoutFileLines } from '@/components/inbox/FileCard'
 import { readDelivery } from '@/lib/delivery-line'
 import SendReceipt from '@/components/orders/SendReceipt'
+import { repeatedOrderLines } from '@/lib/order-line-keys'
 import { useState } from 'react'
 import { authFetch } from '@/lib/auth-fetch'
 import { confirmDialog } from '@/components/ConfirmDialog'
@@ -134,7 +135,10 @@ export default function ThreadMessages() {
           // back to the top. We keep the whole thread and instead highlight
           // matches in place, scrolling the active one into view (see the
           // find bar's next/previous nav).
-          const list = messages
+          // Each store order once: repeats of an order's line (two deliveries
+          // used to post it twice) are left out (lib/order-line-keys).
+          const repeatLines = repeatedOrderLines(messages)
+          const list = repeatLines.size ? messages.filter((m: any) => !repeatLines.has(String(m.id))) : messages
           // Lookup from a message's attachment to its gallery index (all
           // images/videos in the thread, memoised in threadIndex).
           const { mediaIndexOf } = threadIndex
