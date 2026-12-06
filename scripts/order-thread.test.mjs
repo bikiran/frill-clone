@@ -15,6 +15,7 @@
 // orders; nothing leaves this machine. Exits non-zero if any check fails.
 
 import { createHmac } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 
 let failures = 0
 const ok = (cond, name, got) => { if (cond) console.log('  ok  ', name); else { failures++; console.log('  FAIL', name, got === undefined ? '' : JSON.stringify(got)) } }
@@ -244,6 +245,69 @@ console.log('WooCommerce: a customer who already has a conversation')
   await Promise.all([deliver(wooOrder(), 'order.created'), deliver(wooOrder(), 'order.updated')])
   ok(convsOf().length === 1 && convsOf()[0].id === 'cv-old', 'the order goes into it, as before', convsOf().map(c => c.id))
   ok(thankYous('cv-old').length === 1, 'with the thank-you once')
+}
+
+// ── One line per order ──────────────────────────────────────────────────────
+// A Prexty in-store sale reaches WooCommerce already paid and completed, so
+// WooCommerce sends "processing" and "completed" a second apart. Each looked
+// for the order's line and posted one if it found none; the line is now
+// claimed once (lib/order-line). Repeats already in threads (from that, or
+// from merging two conversations that each had the order) are left out of
+// the thread (lib/order-line-keys).
+const orderLines = convId => tables.messages.filter(m => m.conversation_id === convId && m.metadata?.order_event)
+const inStore = (over = {}) => wooOrder({
+  id: 9301, number: '132863', total: '2620.00', payment_method: 'prexty_pos',
+  meta_data: [{ key: '_prexty_source', value: 'pos' }, { key: '_prexty_sale_id', value: 'R51621' }, { key: '_prexty_outlet', value: 'Somerton' }],
+  ...over,
+})
+
+console.log('WooCommerce: an in-store sale’s "processing" and "completed" at the same moment')
+{
+  // A customer who already has a conversation, so both deliveries run side by side.
+  fresh({
+    contacts: [{ id: 'ct-dana', company_id: CO, name: 'Dana Harlow', email: 'dana.harlow@example.test', phone: '+61400555101' }],
+    conversations: [{ id: 'cv-old', company_id: CO, contact_id: 'ct-dana', channel: 'sms', status: 'open', subject: 'Dana Harlow', sms_number: '+61400555101', last_message_at: '2026-11-01T00:00:00Z' }],
+  })
+  await Promise.all([deliver(inStore(), 'order.created'), deliver(inStore({ status: 'completed' }), 'order.updated')])
+  const cv = convsOf()[0]
+  const lines = orderLines(cv?.id)
+  ok(convsOf().length === 1 && cv.id === 'cv-old' && lines.length === 1, 'the sale shows once', lines.map(m => m.content))
+  ok(/In-store sale R51621/.test(lines[0]?.content || '') && lines[0]?.metadata?.status === 'completed', 'as the completed in-store sale', lines[0])
+  ok(tables.order_chat_events.filter(e => e.order_id === 9301 && String(e.status).startsWith('line:')).length === 1, 'one claim for its line')
+}
+
+console.log('WooCommerce: statuses that arrive out of order')
+{
+  fresh()
+  await deliver(wooOrder({ status: 'completed' }), 'order.updated')
+  await deliver(wooOrder(), 'order.created')
+  const lines = orderLines(convsOf()[0]?.id)
+  ok(lines.length === 1 && lines[0].metadata?.status === 'completed', 'a late “processing” doesn’t roll the line back', lines.map(m => m.metadata?.status))
+  await deliver(wooOrder({ status: 'refunded' }), 'order.updated')
+  ok(orderLines(convsOf()[0]?.id)[0]?.metadata?.status === 'refunded', 'a refund after completion still shows', orderLines(convsOf()[0]?.id).map(m => m.metadata?.status))
+}
+
+console.log('Threads that already show an order twice')
+{
+  const { repeatedOrderLines, orderLineKey, statusMovesOn } = await import('../lib/order-line-keys.ts')
+  const thread = [
+    { id: 'm1', sender_type: 'agent', content: 'Payment request' },
+    { id: 'm2', sender_type: 'system', metadata: { order_event: true, order_id: 132863, status: 'completed' } },
+    { id: 'm3', sender_type: 'system', metadata: { order_event: true, order_id: '132863', status: 'processing' } },
+    { id: 'm4', sender_type: 'system', metadata: { order_event: true, order_id: 777, channel: 'shopify' } },
+    { id: 'm5', sender_type: 'system', metadata: { order_event: true, order_id: 777 } },
+    { id: 'm6', sender_type: 'system', metadata: { prexty_order: true, prexty_order_id: 'R1' } },
+    { id: 'm7', sender_type: 'system', metadata: { prexty_order: true, prexty_order_id: 'R1' } },
+    { id: 'm8', sender_type: 'visitor', metadata: { order_event: true, order_id: 132863 } },
+  ]
+  const repeats = repeatedOrderLines(thread)
+  ok(repeats.has('m3') && !repeats.has('m2'), 'the repeat is left out, the first line stays', [...repeats])
+  ok(!repeats.has('m4') && !repeats.has('m5'), 'a Shopify and a WooCommerce order with the same number are different orders', [...repeats])
+  ok(repeats.has('m7') && !repeats.has('m6'), 'Prexty sale lines too', [...repeats])
+  ok(!repeats.has('m1') && !repeats.has('m8') && orderLineKey(thread[0]) === null, 'nothing else is touched', [...repeats])
+  ok(statusMovesOn('processing', 'completed') && !statusMovesOn('completed', 'processing') && statusMovesOn('completed', 'refunded') && statusMovesOn(null, 'pending'), 'which status changes a line shows')
+  const view = readFileSync(new URL('../components/inbox/ThreadMessages.tsx', import.meta.url), 'utf8')
+  ok(/repeatedOrderLines\(messages\)/.test(view), 'the inbox thread leaves repeats out')
 }
 
 // ── Shopify (lib/order-automation), two deliveries at once ─────────────────

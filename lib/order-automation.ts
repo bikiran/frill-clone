@@ -11,6 +11,7 @@
 // message with its throttle and suppressions, the Google review line, delivery,
 // and the review request on completion) is shared.
 
+import { upsertOrderLine } from '@/lib/order-line'
 import { deliverAutomatedMessage } from '@/lib/channel-fallback'
 import { linkContactIdentity, linkedContacts } from '@/lib/identity'
 import { attributeOrderToLinks } from '@/lib/link-attribution'
@@ -237,20 +238,15 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
   if (!seenEvent && !(await claimEvent(db, companyId, dupeKey.order_id, status, { conversation_id: conv.id }))) seenEvent = { id: 'claimed' }
   if (!seenEvent) {
     const line = `Order #${o.number} — ${badgeStatus || 'received'} · ${money(o.total)}`
-    const { data: priorOrderMsgs } = await db.from('messages').select('id, metadata').eq('conversation_id', conv.id)
-    const priorOrderMsg = (priorOrderMsgs || []).find((m: any) => m.metadata?.order_event && String(m.metadata?.order_id) === String(o.externalId))
-    if (priorOrderMsg) {
-      await db.from('messages').update({ content: line, metadata: { ...(priorOrderMsg.metadata || {}), status: badgeStatus } }).eq('id', priorOrderMsg.id)
-    } else {
-      await db.from('messages').insert({
-        conversation_id: conv.id, company_id: companyId, sender_type: 'system',
-        content: line, metadata: { order_event: true, order_id: o.externalId, status: badgeStatus, channel: o.channel },
-      })
-    }
+    // One line per order, updated as its status changes (lib/order-line).
+    const { hadLine } = await upsertOrderLine(db, {
+      companyId, conversationId: conv.id, orderId: o.externalId, content: line,
+      metadata: { order_event: true, order_id: o.externalId, status: badgeStatus, channel: o.channel },
+    })
     // One "New order" per order; after that only a real change alerts
     // ("Order completed", "Order refunded"…), not pending → paid again.
     const firstAlert = await claimOrderAnnouncement(db, companyId, dupeKey.order_id)
-    const said = orderAlertVerb({ firstAlert, hadOrderLine: !!priorOrderMsg, status: firstAlert ? status : (badgeStatus || status), isPos: false })
+    const said = orderAlertVerb({ firstAlert, hadOrderLine: hadLine, status: firstAlert ? status : (badgeStatus || status), isPos: false })
     const orderVerb = said === 'Online order' ? 'New order' : said
     if (orderVerb) try { await notifyCompany({ db, companyId, type: 'order', message: `${orderVerb} #${o.number} from ${displayName} — ${money(o.total)}`, actorName: displayName, conversationId: conv.id }) } catch {}
     if (orderVerb) try {
