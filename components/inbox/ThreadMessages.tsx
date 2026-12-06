@@ -18,6 +18,7 @@ import AiCallNote from '@/components/AiCallNote'
 import { isWaitlistNote } from '@/lib/waitlist-ai'
 import { WaitlistNoteLine } from '@/components/AiAddedBadge'
 import { posSaleInfo } from '@/lib/prexty-pos'
+import { duplicateOrderLineIds } from '@/lib/order-lines'
 import PrextyMark from '@/components/PrextyMark'
 import EmailMessage from '@/components/EmailMessage'
 import { VoiceTag } from '@/components/VoiceTag'
@@ -194,7 +195,12 @@ export default function ThreadMessages() {
             ...contactReviews.socialComments.map((c: any) => ({ id: `cmt-${c.id}`, event_type: 'social_comment', created_at: c.commentedAt || new Date().toISOString(), __engPlatform: c.platform, __engComment: c.message, __engCommentId: c.id })),
           ]
           const threadEvents = windowStart ? [...events, ...engagementEvents].filter(inWindow) : [...events, ...engagementEvents]
-          return [header, liveBanner, protectionBanner, ...mergeEvents(list, threadEvents, extraCalls).map((item: any) => {
+          // One line per order (lib/order-lines): older copies of an order's
+          // line, stored before the webhook looked across the customer's
+          // conversations, are not shown; the newest (latest status) stays.
+          const hiddenOrderLines = duplicateOrderLineIds(list as any[])
+          const shownList = hiddenOrderLines.size ? (list as any[]).filter((m: any) => !hiddenOrderLines.has(m.id)) : list
+          return [header, liveBanner, protectionBanner, ...mergeEvents(shownList, threadEvents, extraCalls).map((item: any) => {
           if (item.__call) {
             const thisDay = dayLabel(item.created_at)
             const showDivider = thisDay && thisDay !== lastDay

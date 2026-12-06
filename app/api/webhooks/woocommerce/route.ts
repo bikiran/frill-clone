@@ -22,6 +22,10 @@ import { forgetWooOrders } from '@/lib/woocommerce-service'
 import { outletRouting, locationForOutlet, locationName } from '@/lib/prexty-outlets'
 import { findTaggedCopies, matchPosCopy, matchColumns, matchDetail } from '@/lib/pos-copies'
 import { claimOrderThread, recordOrderThread, claimedConversation } from '@/lib/order-thread-claim'
+import { customerConversationIds, findOrderLine, waitForOrderLine } from '@/lib/order-lines'
+
+// order_chat_events key that lets one delivery post an order's chat line.
+const ORDER_LINE_CLAIM = 'chat_line'
 
 // A product changed in WooCommerce. Keep the synced catalogue's stock current,
 // and when it's back IN stock, text everyone on its back-in-stock waitlist
@@ -434,9 +438,22 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
     // status), UPDATE it in place so the thread shows the current status
     // instead of leaving a stale "pending" line behind. Then also post the
     // transition, so the history is visible.
-    const { data: priorOrderMsgs } = await db.from('messages')
-      .select('id, metadata').eq('conversation_id', conv.id)
-    const priorOrderMsg = (priorOrderMsgs || []).find((m: any) => m.metadata?.order_event && String(m.metadata?.order_id) === String(order.id))
+    //
+    // One line per order (lib/order-lines): it is looked for in every
+    // conversation of the customer, not only this one, and the first delivery
+    // to claim it posts it; one arriving at the same time waits for that line
+    // and updates it. Seen live: one order with three "In-store sale" lines.
+    let lineContactIds: string[] = contact?.id ? [contact.id] : []
+    if (contact?.id) {
+      try { lineContactIds = Array.from(new Set([contact.id, ...(await linkedContacts(db, contact.id)).map((c: any) => c.id)])) } catch {}
+    }
+    const lineConvIds = await customerConversationIds(db, companyId, lineContactIds, conv.id)
+    let priorOrderMsg: any = await findOrderLine(db, companyId, order.id, lineConvIds)
+    let mayPostLine = !!priorOrderMsg || await claimEvent(db, companyId, Number(order.id), ORDER_LINE_CLAIM, { conversation_id: conv.id })
+    if (!mayPostLine) {
+      priorOrderMsg = await waitForOrderLine(db, companyId, order.id, lineConvIds)
+      mayPostLine = !!priorOrderMsg
+    }
     // An in-store sale names its receipt and shop: "In-store sale R49971 at
     // Roxy Aquarium Somerton · Order #125043 · $31.84".
     const orderLine = pos.isPos
@@ -448,7 +465,7 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
         content: orderLine,
         metadata: { ...(priorOrderMsg.metadata || {}), status: badgeStatus, ...posMeta },
       }).eq('id', priorOrderMsg.id)
-    } else {
+    } else if (mayPostLine) {
       await db.from('messages').insert({
         conversation_id: conv.id, company_id: companyId, sender_type: 'system',
         content: orderLine,
