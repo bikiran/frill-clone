@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
     const collect = await payLinkCollect(db, company, conversationId, { address: collectAddress })
     const session = await createChatCheckoutSession(company, {
       cents, currency: 'aud', description, companyId, conversationId,
-      orderId, integrationId, originHost: candidate, originVerified: isVerified, pageUrl, collect,
+      orderId, integrationId, originHost: candidate, originVerified: isVerified, pageUrl, collect, paymentId: payId,
     })
 
     // Post the payment message into the chat. Wrap the durable /pay/<id> URL

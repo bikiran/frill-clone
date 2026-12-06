@@ -51,6 +51,7 @@ function getActivityIcon(type: string) {
       return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
     case 'card_charged':
     case 'payment_requested':
+    case 'payment_marked_paid':
       return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
     case 'doa_resolved':
       return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>
@@ -369,7 +370,7 @@ const CAT_TONE: Record<string, string> = {
 
 const LABELS: Record<string, string> = {
   refund_issued: 'Refund', coupon_sent: 'Coupon', order_created: 'Order', order_updated: 'Order',
-  card_charged: 'Card charge', payment_requested: 'Payment link', doa_resolved: 'DOA claim',
+  card_charged: 'Card charge', payment_requested: 'Payment link', payment_marked_paid: 'Payment link', doa_resolved: 'DOA claim',
   ai_agent_updated: 'AI agents', phone_number_updated: 'Phone number', phone_number_removed: 'Phone number', phone_number_cancelled: 'Phone number', phone_number_kept: 'Phone number', workspace_reopened: 'Workspace',
   integration_added: 'Integration', integration_removed: 'Integration', settings_updated: 'Settings',
   team_member_invited: 'Team', team_member_invite_resent: 'Team', team_member_added: 'Team', team_member_removed: 'Team',

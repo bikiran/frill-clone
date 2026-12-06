@@ -38,6 +38,8 @@ import FileCard, { withoutFileLines } from '@/components/inbox/FileCard'
 import { readDelivery } from '@/lib/delivery-line'
 import SendReceipt from '@/components/orders/SendReceipt'
 import { useState } from 'react'
+import { authFetch } from '@/lib/auth-fetch'
+import { confirmDialog } from '@/components/ConfirmDialog'
 
 export default function ThreadMessages() {
   const {
@@ -52,10 +54,29 @@ export default function ThreadMessages() {
     setShowReactPicker, setStoryView, showMsgSearch, showOriginalMsgs, showReactPicker, showToast,
     tasks, teamMembers, textareaRef, threadIndex, threadWin, threadWinRef, toggleBlockContact,
     toggleMsgOriginal, translateMsg, translatingMsgs, updateOrderStatus, user, visibleReadBy,
-    wooOrders, setDeliveryView, openOrderInPanel, powersMe,
+    wooOrders, setDeliveryView, openOrderInPanel, powersMe, reloadThread,
   } = useInbox()
   // Send receipt for a Prexty sale line (by Prexty's sale id).
   const [posReceipt, setPosReceipt] = useState<string | null>(null)
+  // A payment link still awaiting payment: ask Stripe now, or mark it paid by
+  // hand (paid another way). app/api/stripe/chat-payment/mark-paid.
+  const [payBusy, setPayBusy] = useState<string | null>(null)
+  const payAction = async (msgId: string, action: 'check' | 'mark_paid', amount?: string) => {
+    if (!companyId || payBusy) return
+    if (action === 'mark_paid' && !(await confirmDialog({
+      title: 'Mark ' + (amount || 'this payment') + ' as paid?',
+      message: 'Only if they paid another way, such as in store or by bank transfer. The card turns PAID, the link stops taking payments, and the customer isn’t messaged.',
+      confirmLabel: 'Mark as paid',
+    }))) return
+    setPayBusy(msgId)
+    try {
+      const r = await authFetch('/api/stripe/chat-payment/mark-paid', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ companyId, messageId: msgId, action }) })
+      const d = await r.json().catch(() => ({}))
+      showToast(d.message || d.error || (r.ok ? 'Done' : 'Couldn’t do that. Please try again.'))
+      if (d.status === 'paid' && selected?.id) await reloadThread(selected.id)
+    } catch { showToast('Couldn’t do that. Please try again.') }
+    finally { setPayBusy(null) }
+  }
   // Colvy Powers (when the business has it on): a teammate's VIP Crown and
   // status sit next to their name on their messages.
   const pwLive = powersMe?.enabled ? powersMe.live : null
@@ -1064,7 +1085,18 @@ export default function ThreadMessages() {
                           <span style={{ marginLeft: 'auto', fontSize: 10, fontWeight: 700, padding: '1px 7px', borderRadius: 6, background: paid ? '#dcfce7' : refunded ? '#f1f5f9' : '#ede9fe', color: tone, textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{paid ? '✓ Paid' : refunded ? 'Refunded' : 'Awaiting payment'}</span>
                         </div>
                         {pp.description && <p style={{ margin: 0, fontSize: 12, color: 'var(--slate)' }}>{pp.description}</p>}
-                        {paid && (pp.paid_at || pp.card_last4 || pp.receipt_url) && (
+                        {!paid && !refunded && isAgent && (
+                          <div className="tm-pay-acts">
+                            <button type="button" disabled={payBusy === msg.id} onClick={() => payAction(msg.id, 'check')}
+                              title="Ask Stripe now whether this link has been paid">{payBusy === msg.id ? 'Checking…' : 'Check with Stripe'}</button>
+                            <button type="button" disabled={payBusy === msg.id} onClick={() => payAction(msg.id, 'mark_paid', '$' + (pp.amount_cents / 100).toFixed(2))}
+                              title="Paid another way: in store, bank transfer…">Mark as paid</button>
+                          </div>
+                        )}
+                        {paid && pp.marked_paid && (
+                          <p style={{ margin: '6px 0 0', fontSize: 11.5, color: '#059669' }}>Marked as paid by hand</p>
+                        )}
+                        {paid && !pp.marked_paid && (pp.paid_at || pp.card_last4 || pp.receipt_url) && (
                           <p style={{ margin: '6px 0 0', fontSize: 11.5, color: '#059669', display: 'flex', columnGap: 8, rowGap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
                             <span>{[
                               pp.paid_at ? `Paid ${new Date(pp.paid_at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : 'Paid',
