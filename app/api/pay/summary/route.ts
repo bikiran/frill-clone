@@ -50,11 +50,14 @@ export async function GET(req: NextRequest) {
     if (session?.payment_status === 'paid' && (session?.metadata?.kind || 'chat_payment') === 'chat_payment') {
       after(async () => {
         try {
-          const { data: pending } = await db.from('chat_payments').select('*').eq('stripe_session_id', sessionId).eq('company_id', companyId).eq('status', 'pending').limit(1)
-          if (pending?.length) {
-            const { reconcilePayments } = await import('@/lib/payment-links')
-            await reconcilePayments(db, pending)
+          const { reconcilePayments, pendingPaymentForSession } = await import('@/lib/payment-links')
+          let { data: pending } = await db.from('chat_payments').select('*').eq('stripe_session_id', sessionId).eq('company_id', companyId).eq('status', 'pending').limit(1)
+          // Paid on an earlier checkout of the link than the one on file.
+          if (!pending?.length) {
+            const pay = await pendingPaymentForSession(db, companyId, session)
+            pending = pay ? [pay] : []
           }
+          if (pending?.length) await reconcilePayments(db, pending)
         } catch (e: any) { console.warn('[pay/summary] confirm', e?.message || e) }
       })
     }

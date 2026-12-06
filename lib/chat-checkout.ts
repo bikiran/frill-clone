@@ -59,6 +59,10 @@ export type ChatCheckoutOpts = {
   // Pay links only: what the checkout asks for (address, phone, saving the
   // card). See lib/paylink-capture.
   collect?: PayLinkCollect
+  // The chat_payments row this checkout is for. A pay link can have several
+  // checkouts over its life (/pay/<id> makes a new one when the last expired);
+  // this is how a payment on any of them finds its way back (lib/payment-links).
+  paymentId?: string | null
 }
 
 // Create a hosted Checkout session on the business's account. Card data stays
@@ -77,7 +81,9 @@ export async function createChatCheckoutSession(company: any, opts: ChatCheckout
 
   const collect = opts.collect ? collectParams(opts.collect) : {}
   const { payment_intent_data: collectPi, ...collectRest } = collect
-  const piData = { ...(applicationFee > 0 ? { application_fee_amount: applicationFee } : {}), ...(collectPi || {}) }
+  const piData: any = { ...(applicationFee > 0 ? { application_fee_amount: applicationFee } : {}), ...(collectPi || {}) }
+  // On the payment too, so it reads as Colvy's pay link in Stripe's dashboard.
+  if (opts.paymentId) piData.metadata = { ...(piData.metadata || {}), colvyPaymentId: opts.paymentId, conversationId: opts.conversationId }
 
   const params: any = {
     mode: 'payment',
@@ -103,6 +109,7 @@ export async function createChatCheckoutSession(company: any, opts: ChatCheckout
       originHost: opts.originHost || '', originVerified: opts.originVerified ? '1' : '0',
       pageUrl: (opts.pageUrl || '').slice(0, 400),
       ...(opts.collect ? collectMetadata(opts.collect) : {}),
+      ...(opts.paymentId ? { paymentId: opts.paymentId } : {}),
       ...(opts.extraMetadata || {}),
     },
   }

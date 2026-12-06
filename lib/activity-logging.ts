@@ -52,6 +52,7 @@ export type ActivityType =
   | 'pass_updated'
   | 'card_charged'
   | 'payment_requested'
+  | 'payment_marked_paid'
   | 'doa_resolved'
   | 'ai_agent_updated'
   | 'phone_number_updated'

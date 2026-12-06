@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { chatStripe, createChatCheckoutSession } from '@/lib/chat-checkout'
 import { payLinkCollect } from '@/lib/paylink-capture'
+import { reconcilePayments } from '@/lib/payment-links'
 
 export const dynamic = 'force-dynamic'
 
@@ -53,6 +54,15 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     if (!url) {
+      // Before offering a new checkout: did they already pay on an earlier one
+      // for this link? Then it's confirmed now, and they aren't charged twice.
+      try {
+        const r = await reconcilePayments(db, [pay])
+        if (['paid', 'already-confirmed'].includes(String(r.results?.[0]?.status || ''))) {
+          return NextResponse.redirect(`${colvyBase}/pay/success`)
+        }
+      } catch { /* can't tell: carry on to a fresh checkout, as before */ }
+
       const fresh = await createChatCheckoutSession(company, {
         cents: pay.amount_cents, currency: pay.currency || 'aud', description: pay.description,
         companyId: pay.company_id, conversationId: pay.conversation_id,
@@ -61,6 +71,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
         pageUrl: meta.pageUrl || null,
         // Ask for the same things the original link did.
         collect: await payLinkCollect(db, company, pay.conversation_id, { meta }),
+        paymentId: pay.id,
       })
       if (!fresh.url) return new NextResponse('Could not start checkout', { status: 502 })
       url = fresh.url

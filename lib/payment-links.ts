@@ -11,6 +11,13 @@
 //     the thread, the customer told on their channel, the team notified). The
 //     webhook normally does this; this catches the ones it missed — the
 //     thank-you page, the open conversation and a 10-minute job all call it.
+//   findPaidSession()      A pay link (/pay/<id>) gets a new Stripe checkout
+//     whenever the last one has expired or couldn't be read, and only the
+//     newest is on file. A customer who paid on an earlier one was never
+//     matched: the card said "Awaiting payment" and the link offered a second
+//     charge. This finds the paid one: by the payment's id (checkouts made
+//     since it was added), else, for older links, a pay-link checkout in the
+//     same conversation for the same amount, never one already counted.
 
 import Stripe from 'stripe'
 import { confirmChatPayment } from '@/lib/chat-payment-confirm'
@@ -81,12 +88,72 @@ export async function linkPaymentMessages(db: any, f: { conversationId?: string;
   }
 }
 
+const sessionPi = (x: any): string | null => (typeof x?.payment_intent === 'string' ? x.payment_intent : x?.payment_intent?.id) || null
+
+/** Is this checkout (or its payment) already counted for another payment? */
+async function countedElsewhere(db: any, pay: any, session: any): Promise<boolean> {
+  const pi = sessionPi(session)
+  const ors = [`stripe_session_id.eq.${session.id}`, pi ? `stripe_payment_intent.eq.${pi}` : ''].filter(Boolean).join(',')
+  try {
+    const { data } = await db.from('chat_payments').select('id').eq('company_id', pay.company_id).neq('id', pay.id).or(ors).limit(1)
+    return !!data?.length
+  } catch { return true }  // can't tell: don't risk counting one payment twice
+}
+
+/** A paid checkout for this payment other than the one on file (see the top of this file), or null. */
+export async function findPaidSession(db: any, s: Stripe, opts: any, pay: any): Promise<any | null> {
+  const created = Date.parse(pay.created_at || '')
+  const list: any = await s.checkout.sessions.list({
+    status: 'complete', limit: 100,
+    ...(Number.isFinite(created) ? { created: { gte: Math.floor(created / 1000) - 300 } } : {}),
+  } as any, opts)
+  const paid = (list?.data || []).filter((x: any) => x.payment_status === 'paid' && x.id !== pay.stripe_session_id)
+  const candidates = [
+    ...paid.filter((x: any) => x.metadata?.paymentId === pay.id),
+    ...paid.filter((x: any) => !x.metadata?.paymentId && x.metadata?.kind === 'chat_payment'
+      && !!pay.conversation_id && x.metadata?.conversationId === pay.conversation_id
+      && Number(x.amount_total) === Number(pay.amount_cents)),
+  ]
+  for (const x of candidates) {
+    if (await countedElsewhere(db, pay, x)) continue
+    return s.checkout.sessions.retrieve(x.id, { expand: ['payment_intent.latest_charge'] } as any, opts)
+  }
+  return null
+}
+
+/**
+ * The pending payment a paid pay-link checkout was for, when it isn't the
+ * checkout on file (the webhook and the thank-you page know exactly which one
+ * was paid): by the payment's id, else, for older links, the newest pending
+ * payment in that conversation for that amount. Points the payment at that
+ * checkout, so confirming it reads the right one. Null when there's none.
+ */
+export async function pendingPaymentForSession(db: any, companyId: string, session: any): Promise<any | null> {
+  const meta = session?.metadata || {}
+  if (!companyId || (meta.companyId && meta.companyId !== companyId)) return null
+  let pay: any = null
+  if (meta.paymentId) {
+    const { data } = await db.from('chat_payments').select('*').eq('id', meta.paymentId).eq('company_id', companyId).eq('status', 'pending').maybeSingle()
+    pay = data || null
+  } else if (meta.conversationId && session?.amount_total != null) {
+    const { data } = await db.from('chat_payments').select('*').eq('company_id', companyId).eq('conversation_id', meta.conversationId)
+      .eq('status', 'pending').eq('amount_cents', Number(session.amount_total)).order('created_at', { ascending: false }).limit(1)
+    pay = data?.[0] || null
+  }
+  if (!pay || await countedElsewhere(db, pay, session)) return null
+  if (pay.stripe_session_id !== session.id) {
+    await db.from('chat_payments').update({ stripe_session_id: session.id }).eq('id', pay.id).eq('status', 'pending')
+    pay = { ...pay, stripe_session_id: session.id }
+  }
+  return pay
+}
+
 /**
  * Check pending payments with Stripe and confirm the paid ones. A payment
  * that went through more than two days ago is still confirmed in Colvy, but
  * the customer isn't sent a "received" message that late.
  */
-export async function reconcilePayments(db: any, pending: any[]): Promise<{ checked: number; updated: number; results: any[] }> {
+export async function reconcilePayments(db: any, pending: any[], o: { searchAlways?: boolean; stripeFor?: (key: string) => any } = {}): Promise<{ checked: number; updated: number; results: any[] }> {
   let updated = 0
   const results: any[] = []
   for (const pay of pending) {
@@ -95,14 +162,27 @@ export async function reconcilePayments(db: any, pending: any[]): Promise<{ chec
       const ownKey = await stripeSecretFor(company)
       const key = ownKey || process.env.STRIPE_SECRET_KEY
       if (!key) { results.push({ id: pay.id, error: 'No Stripe key' }); continue }
-      const s = new Stripe(String(key).trim(), { apiVersion: '2024-06-20' as any })
+      const s = o.stripeFor ? o.stripeFor(String(key).trim()) : new Stripe(String(key).trim(), { apiVersion: '2024-06-20' as any })
       const opts: any = ownKey ? undefined : (company?.stripe_account_id ? { stripeAccount: company.stripe_account_id } : undefined)
-      const sessionId = pay.stripe_session_id || pay.session_id
-      if (!sessionId) { results.push({ id: pay.id, error: 'No Stripe session id stored' }); continue }
-
-      const session: any = await s.checkout.sessions.retrieve(sessionId, { expand: ['payment_intent.latest_charge'] } as any, opts)
-      const isPaid = session?.payment_status === 'paid' || session?.status === 'complete'
-      if (!isPaid) { results.push({ id: pay.id, status: session?.payment_status || 'unpaid' }); continue }
+      let sessionId = pay.stripe_session_id || pay.session_id || null
+      let session: any = sessionId
+        ? await s.checkout.sessions.retrieve(sessionId, { expand: ['payment_intent.latest_charge'] } as any, opts)
+        : null
+      let isPaid = session?.payment_status === 'paid' || session?.status === 'complete'
+      // Not paid on the checkout on file. If that one replaced an earlier one
+      // (or has expired, or there's none), look for a paid one for this link.
+      const replaced = !session || session.status !== 'open'
+        || (Number(session.created) * 1000 > Date.parse(pay.created_at || '') + 2 * 60_000)
+      // (Asked for by hand, "Check with Stripe": look either way.)
+      if (!isPaid && (replaced || o.searchAlways)) {
+        const found = await findPaidSession(db, s, opts, pay)
+        if (found) {
+          session = found; sessionId = found.id; isPaid = true
+          try { await db.from('chat_payments').update({ stripe_session_id: found.id }).eq('id', pay.id).eq('status', 'pending') } catch {}
+        }
+      }
+      if (!sessionId) { results.push({ id: pay.id, message_id: pay.message_id || null, error: 'No Stripe checkout on file' }); continue }
+      if (!isPaid) { results.push({ id: pay.id, message_id: pay.message_id || null, status: session?.payment_status || 'unpaid' }); continue }
 
       const charge = session?.payment_intent?.latest_charge || null
       const card = charge?.payment_method_details?.card || null
@@ -135,9 +215,9 @@ export async function reconcilePayments(db: any, pending: any[]): Promise<{ chec
       if (session?.metadata?.kind === 'pass_purchase' && session?.metadata?.passId) {
         try { const { settlePurchase } = await import('@/lib/passes/server'); await settlePurchase(db, String(session.metadata.passId), session) } catch {}
       }
-      results.push({ id: pay.id, status: res.confirmed ? 'paid' : 'already-confirmed' })
+      results.push({ id: pay.id, message_id: pay.message_id || null, status: res.confirmed ? 'paid' : 'already-confirmed' })
     } catch (e: any) {
-      results.push({ id: pay.id, error: e?.message || 'failed' })
+      results.push({ id: pay.id, message_id: pay.message_id || null, error: e?.message || 'failed' })
     }
   }
   return { checked: pending.length, updated, results }

@@ -816,6 +816,10 @@ export const THREAD_MESSAGES_CSS = `
 .tm-life.go:focus-visible{outline:2px solid color-mix(in srgb,var(--tm-life) 55%,transparent);outline-offset:2px}
 .tm-life-go{flex-shrink:0;margin-top:3px;opacity:.55}
 .tm-life.go:hover .tm-life-go{opacity:.9}
+.tm-pay-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.tm-pay-acts button{font-size:12px;font-weight:600;padding:5px 10px;border-radius:7px;border:1px solid var(--border);background:var(--white,#fff);color:var(--ink);cursor:pointer;min-height:0;line-height:1.2}
+.tm-pay-acts button:hover:not(:disabled){border-color:var(--slate)}
+.tm-pay-acts button:disabled{opacity:.6;cursor:default}
 .tm-life-rcpt{display:inline-flex;align-items:center;gap:5px;flex-shrink:0;padding:5px 10px;border-radius:14px;border:1px solid var(--border);background:var(--white,#fff);color:var(--ink);font-size:11.5px;font-weight:600;cursor:pointer;min-height:0;line-height:1.2}
 .tm-life-rcpt:hover{border-color:var(--slate)}
 .tm-life-rcpt:focus-visible{outline:2px solid var(--coral);outline-offset:2px}

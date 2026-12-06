@@ -248,8 +248,17 @@ export async function POST(req: NextRequest) {
           // pending→paid transition once, flips the card, posts the confirmation
           // and pushes a notification). If verify-payment already confirmed it,
           // confirmChatPayment returns confirmed:false and we skip the rest.
-          const { data: pay } = await (supabase as any).from('chat_payments')
+          let { data: pay } = await (supabase as any).from('chat_payments')
             .select('id, company_id, conversation_id, message_id, amount_cents').eq('stripe_session_id', session.id).maybeSingle()
+          // Paid on an earlier checkout of the link than the one on file
+          // (/pay/<id> makes a new one when the last expired): find it by the
+          // payment's id, or for older links by conversation and amount.
+          if (!pay && session.payment_status === 'paid' && meta.companyId) {
+            try {
+              const { pendingPaymentForSession } = await import('@/lib/payment-links')
+              pay = await pendingPaymentForSession(supabase, String(meta.companyId), session)
+            } catch {}
+          }
           // Card brand + last-4 for the Payments list (best-effort). Connected
           // accounts need the account context on the retrieve.
           let cardBrand: string | null = null, cardLast4: string | null = null
