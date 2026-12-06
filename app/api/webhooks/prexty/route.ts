@@ -9,6 +9,7 @@ import { recordPrextyReceipt } from '@/lib/pos-copies'
 import { claimEvent } from '@/lib/order-alerts'
 import { textReceipt } from '@/lib/receipt-text'
 import { phoneKey, toE164 } from '@/lib/phone'
+import { prextyCartAbandoned, prextyCartRecovered, prextyWaitlistJoin, prextyStockBack } from '@/lib/prexty-store'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,6 +35,18 @@ const admin = () => createClient(
 // the same text as Send receipt), into their conversation. The answer says
 // whether it went: { ok: true, sent, receipt, error? }. No team alert for it:
 // the person who tapped the button is at the counter.
+//
+// Prexty's online store also sends abandoned carts and back-in-stock sign-ups
+// and restocks here (STORE_EVENTS below, lib/prexty-store).
+
+// Online store events (lib/prexty-store): cart.abandoned, cart.recovered,
+// waitlist.join and stock.back. Each answers 200 with what Colvy did.
+const STORE_EVENTS: Record<string, (db: any, companyId: string, body: any) => Promise<any>> = {
+  'cart.abandoned': prextyCartAbandoned,
+  'cart.recovered': prextyCartRecovered,
+  'waitlist.join': prextyWaitlistJoin,
+  'stock.back': prextyStockBack,
+}
 
 function pick(obj: any, ...keys: string[]) {
   for (const k of keys) {
@@ -143,6 +156,13 @@ export async function POST(req: NextRequest) {
     // Customer created/updated in Prexty → upsert a Colvy contact (no order).
     if (evt.includes('customer') && !evt.includes('order')) {
       return await handleCustomerEvent(db, companyId, body)
+    }
+
+    // Prexty's online store: abandoned carts and back-in-stock (lib/prexty-store).
+    const storeEvent = Object.prototype.hasOwnProperty.call(STORE_EVENTS, evt) ? STORE_EVENTS[evt] : null
+    if (storeEvent) {
+      await logWebhookEvent({ source: 'prexty', eventType: evt, companyId, payload: { cart: body?.cart?.id ?? null, product: body?.product?.id ?? null, items: Array.isArray(body?.items) ? body.items.length : null } })
+      return NextResponse.json(await storeEvent(db, companyId, body))
     }
 
     // ── Parse the order (tolerant) ───────────────────────────────────────────

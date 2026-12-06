@@ -224,6 +224,8 @@ export default function PrextyIntegration() {
                 'Each customer’s spend and order history show in their chat.',
                 'Add the order webhook to Prexty and new orders land in the right conversation, matched by email or phone, with the outlet shown.',
                 'Paste the same webhook address into Prexty (Integrated Apps, then Colvy) and the register gets a Text receipt button: the customer is texted a link to their receipt from your business number.',
+                'With it in Prexty, shoppers who leave your Prexty online store at checkout show up as abandoned carts. Turn on “Message shoppers who leave checkout” in Order Automation and each gets one reminder.',
+                'Shoppers can ask to be told when a sold-out product is back. They show on Waitlists, and are texted when Prexty has it in stock again.',
               ].map((t, i) => (
                 <li key={i} className="flex gap-2.5"><span className="mt-0.5" style={{ color: 'var(--coral)' }}><Icon name="check" size={15} /></span><span>{t}</span></li>
               ))}

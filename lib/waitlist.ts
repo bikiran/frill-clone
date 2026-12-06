@@ -163,6 +163,9 @@ export async function notifyWaitlist(db: any, opts: {
   // variant) for these products.
   shopifyVariantIds?: (string | number)[]
   shopifyProductIds?: (string | number)[]
+  // Prexty's online store, the same way (lib/prexty-store).
+  prextyVariantIds?: (string | number)[]
+  prextyProductIds?: (string | number)[]
   itemName?: string
   respectHours: boolean
 }): Promise<NotifyResult> {
@@ -188,6 +191,14 @@ export async function notifyWaitlist(db: any, opts: {
     const [a, b] = await Promise.all([
       vids.length ? open().in('shopify_variant_id', vids).limit(500) : Promise.resolve({ data: [] }),
       pids.length ? open().is('shopify_variant_id', null).in('shopify_product_id', pids).limit(500) : Promise.resolve({ data: [] }),
+    ])
+    const seen = new Set<string>()
+    for (const r of [...((a as any).data || []), ...((b as any).data || [])]) if (!seen.has(r.id)) { seen.add(r.id); rows.push(r) }
+  } else if (opts.prextyVariantIds?.length || opts.prextyProductIds?.length) {
+    const vids = ids(opts.prextyVariantIds), pids = ids(opts.prextyProductIds)
+    const [a, b] = await Promise.all([
+      vids.length ? open().in('prexty_variant_id', vids).limit(500) : Promise.resolve({ data: [] }),
+      pids.length ? open().is('prexty_variant_id', null).in('prexty_product_id', pids).limit(500) : Promise.resolve({ data: [] }),
     ])
     const seen = new Set<string>()
     for (const r of [...((a as any).data || []), ...((b as any).data || [])]) if (!seen.has(r.id)) { seen.add(r.id); rows.push(r) }
