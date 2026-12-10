@@ -48,6 +48,8 @@ function WooLogo({ size = 16 }: { size?: number }) {
 export function ChannelIcon({ channel, size = 15 }: { channel?: string | null; size?: number }) {
   if (channel === 'woocommerce') return <WooLogo size={size} />
   if (channel === 'shopify') return <PlatformLogo platform="shopify" size={size + 6} />
+  // Prexty's online store and its register: Prexty's logo, not an emoji.
+  if (channel === 'prexty' || channel === 'pos') return <PrextyMark size={size + 6} title={channelMeta(channel).label} />
   return <span style={{ fontSize: size + 1 }}>{channelMeta(channel).icon}</span>
 }
 /** An order's source: Prexty's mark for an in-store sale (V437), else its channel's logo. */
