@@ -2,7 +2,7 @@
 
 import { authFetch } from '@/lib/auth-fetch'
 import { powersHint, powersSoon } from '@/lib/powers/client'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { peekCompanyUser } from '@/lib/client-cache'
 import { statusMeta, displayStatus, channelMeta, orderAge, fmtMoney, isClickCollect, variationFromMeta } from '@/lib/orders'
@@ -11,6 +11,7 @@ import OrderItemsPanel from '@/components/OrderItemsPanel'
 import SendReceipt from '@/components/orders/SendReceipt'
 import { barcodeSVG } from '@/lib/barcode'
 import { notifyIntegrations } from '@/lib/integrations-notify'
+import { prextyImages } from '@/lib/prexty-images-client'
 
 type Order = any
 
@@ -94,6 +95,20 @@ export default function OrderDetailPage() {
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // A WooCommerce order's pictures were on the WooCommerce site, and some
+  // items have none: Prexty's picture for the SKU instead (lib/prexty-images).
+  const prextyAsked = useRef('')
+  useEffect(() => {
+    if (!order?.id || !companyId || !items.length || prextyAsked.current === order.id) return
+    prextyAsked.current = order.id
+    const fromPrexty = (r: any) => !!r?.sku && (order.sales_channel === 'woocommerce' || !r.image_url)
+    const skus = items.filter(fromPrexty).map((r: any) => r.sku)
+    if (!skus.length) return
+    prextyImages(companyId, skus).then(found => {
+      if (Object.keys(found).length) setItems(prev => prev.map((r: any) => fromPrexty(r) && found[String(r.sku).trim()] ? { ...r, image_url: found[String(r.sku).trim()] } : r))
+    })
+  }, [order?.id, order?.sales_channel, companyId, items])
 
   // Backfill picked variations from the live Woo order when synced rows lack
   // them (older syncs didn't capture meta_data), so they show without a re-sync.

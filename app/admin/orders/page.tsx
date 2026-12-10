@@ -36,6 +36,7 @@ import type { OrderRefund } from '@/lib/order-refunds'
 import { sanitizeHtml } from '@/lib/safe-html'
 import { publishAiContext } from '@/lib/ai-context'
 import PrextyMark from '@/components/PrextyMark'
+import { prextyImages } from '@/lib/prexty-images-client'
 
 type Order = any
 
@@ -2494,7 +2495,16 @@ function OrderDrawer({ order, companyId, me, team, locations, accent, allTags, t
       (supabase as any).from('conversation_tasks').select('*').eq('company_id', companyId).eq('order_id', order.id).order('created_at', { ascending: false }),
     ])
     setItems(it.data || []); setNotes(nt.data || []); setEvents(ev.data || []); setTasks(tk.data || [])
-  }, [order.id, companyId])
+    // A WooCommerce order's pictures were on the WooCommerce site, and some
+    // items have none: Prexty's picture for the SKU instead (lib/prexty-images).
+    const fromPrexty = (r: any) => !!r?.sku && (order.sales_channel === 'woocommerce' || !r.image_url)
+    const skus = (it.data || []).filter(fromPrexty).map((r: any) => r.sku)
+    if (skus.length) {
+      prextyImages(companyId, skus).then(found => {
+        if (Object.keys(found).length) setItems(prev => prev.map((r: any) => fromPrexty(r) && found[String(r.sku).trim()] ? { ...r, image_url: found[String(r.sku).trim()] } : r))
+      })
+    }
+  }, [order.id, order.sales_channel, companyId])
   useEffect(() => { load() }, [load])
 
   // WooCommerce order-note history (system + staff + customer notes), fetched

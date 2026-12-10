@@ -51,7 +51,7 @@ export default function ContactPanelBody() {
     setShowCardAssign, setShowCardMore, setShowContactEdit, setShowDeliveryPanel,
     setShowOrderSearch, setShowTimeline, setShowTracking, setStatus, showCardAssign, showCardMore,
     showContactEdit, showEmailComposer, showMsgSearch, showOrderSearch, showToast, teamMembers,
-    toggleBlockContact, user, wooCustomer, wooOrders, wooOrdersLoading,
+    toggleBlockContact, user, wooCustomer, wooOrders, wooOrdersLoading, prextyImages,
     orderFocus, setOrderFocus, storeConnected, ordersConnected,
   } = useInbox()
   const router = useRouter()
@@ -1104,8 +1104,14 @@ export default function ContactPanelBody() {
                       </div>
                     )}
                     {Array.isArray(o.line_items) && o.line_items.length > 0 && (() => {
-                      const withImg = o.line_items.filter((li: any) => li.image?.src)
-                      const images = withImg.map((li: any) => ({ src: li.image.src, name: dec(li.name) }))
+                      // A WooCommerce order's pictures were on the WooCommerce site: Prexty's
+                      // picture for the SKU comes first when there is one (lib/prexty-images).
+                      const imgOf = (li: any): string | null => {
+                        const p = li?.sku ? prextyImages?.[String(li.sku)] : null
+                        return (o._channel ? (li.image?.src || p) : (p || li.image?.src)) || null
+                      }
+                      const withImg = o.line_items.filter((li: any) => imgOf(li))
+                      const images = withImg.map((li: any) => ({ src: imgOf(li) as string, name: dec(li.name) }))
                       const openAt = (src?: string) => {
                         if (!images.length) return
                         const idx = src ? Math.max(0, images.findIndex((im: any) => im.src === src)) : 0
@@ -1121,8 +1127,8 @@ export default function ContactPanelBody() {
                             )
                             return (
                             <div key={i} className="pt-li">
-                              {li.image?.src ? (
-                                <ResilientImage src={li.image.src} onClick={(e) => { e.stopPropagation(); openAt(li.image.src) }}
+                              {imgOf(li) ? (
+                                <ResilientImage src={imgOf(li)} onClick={(e) => { e.stopPropagation(); openAt(imgOf(li) || undefined) }}
                                   fallback={placeholder}
                                   className="pt-thumb" style={{ cursor: 'pointer' }} />
                               ) : placeholder}

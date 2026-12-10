@@ -53,6 +53,7 @@ import { splitPosCopies } from '@/lib/pos-sale-key'
 import { phoneKey } from '@/lib/phone'
 import { formatPhone } from '@/lib/command-centre'
 import { colvyMatchesSearch } from '@/lib/colvy-search'
+import { prextyImages as fetchPrextyImages } from '@/lib/prexty-images-client'
 
 // The contacts behind the list's rows, by id. One failed query used to blank
 // every name in the inbox (the rows fell back to their phone numbers): a column
@@ -1744,6 +1745,20 @@ export function useInboxController() {
   // the panel shows "Loading…" instead of "No orders found" before the query
   // returns (that flash of the empty state read as "it's broken").
   const [wooOrdersLoading, setWooOrdersLoading] = useState(false)
+  // Prexty's product pictures by SKU, for WooCommerce orders whose pictures
+  // were on the old WooCommerce site, and items with none (lib/prexty-images).
+  const [prextyImages, setPrextyImages] = useState<Record<string, string>>({})
+  useEffect(() => {
+    if (!companyId || !wooOrders.length) return
+    const skus = wooOrders.flatMap((o: any) => (Array.isArray(o.line_items) ? o.line_items : [])
+      .filter((li: any) => li?.sku && (!o._channel || !li.image?.src)).map((li: any) => String(li.sku)))
+    if (!skus.length) return
+    let live = true
+    fetchPrextyImages(companyId, skus).then(found => {
+      if (live && Object.keys(found).length) setPrextyImages(prev => ({ ...prev, ...found }))
+    })
+    return () => { live = false }
+  }, [wooOrders, companyId])
   const [prextyCustomer, setPrextyCustomer] = useState<any>(null)
   // Look up the contact's Prexty POS profile (spend, loyalty, store credit) when
   // one is selected. Silent no-op if Prexty isn't connected or there's no match.
@@ -7131,6 +7146,6 @@ export function useInboxController() {
     themeGradient, themeSolid, threadIndex, threadWin, threadWinRef, ticketDesc, ticketMode,
     ticketPriority, ticketSaving, ticketSubject, toLocalInput, toast, toggleBlockContact,
     toggleMsgOriginal, togglePin, translateMsg, translatingMsgs, updateOrderStatus, user,
-    visibleReadBy, wooCustomer, wooOrders, wooOrdersLoading,
+    visibleReadBy, wooCustomer, wooOrders, wooOrdersLoading, prextyImages,
   }
 }
