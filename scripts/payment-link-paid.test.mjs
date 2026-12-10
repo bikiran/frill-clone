@@ -167,7 +167,9 @@ const MSG = '66666666-6666-4666-8666-666666666666'
 const PAY = '77777777-7777-4777-8777-777777777777'
 process.env.STRIPE_SECRET_KEY = 'sk_test_made_up'
 
-const MADE = '2026-12-06T01:51:00.000Z'                     // the link was made
+// The link was made 30 hours ago: within the 2 days in which the customer is
+// still texted when the payment is found. A fixed date stopped that once passed.
+const MADE = new Date(Math.floor((Date.now() - 30 * 3600_000) / 60_000) * 60_000).toISOString()
 const at = iso => Math.floor(Date.parse(iso) / 1000)
 const fresh = () => {
   seq = 0; sends = []; failPost = null; smsAnswer = () => ({ ok: true, id: 'SM1' })

@@ -1,0 +1,221 @@
+// Prexty online store orders (server only): event "online_order" on the
+// business's Prexty webhook (app/api/webhooks/prexty), sent by Prexty each time
+// an order is paid (or placed to pay in store, by bank transfer or on
+// account), dispatched or collected, cancelled or refunded, or gets tracking.
+// Treated like a WooCommerce or Shopify order:
+//
+//   1. the Orders board (orders + order_items, sales_channel 'prexty'), with
+//      Slack / webhook / Zapier events, like lib/shopify-orders;
+//   2. the customer's abandoned carts are marked bought (lib/abandoned-carts);
+//   3. the shared order automation (lib/order-automation): the customer and
+//      their conversation, the order's line in it, one alert for the team, and
+//      the Order Automation message for the status (thank you, dispatched or
+//      collected, cancelled, refunded), with its throttles and opt-outs.
+//
+// Prexty's statuses arrive already in WooCommerce's words (processing,
+// on-hold, completed, cancelled, failed, refunded); `prexty` carries Prexty's
+// own, and `fulfilment` whether it's delivered or collected.
+
+import { recoverAbandonedCarts } from '@/lib/abandoned-carts'
+import { runOrderAutomation, type NormalOrder, type OrderStatusWord } from '@/lib/order-automation'
+import { insertResilient, updateResilient, loadLocations, matchOutletId, orderEvent, phoneNorm } from '@/lib/orders-sync'
+import { statusMeta } from '@/lib/orders'
+import { emitIntegrationEvent } from '@/lib/integration-events'
+
+const WORDS: OrderStatusWord[] = ['pending', 'processing', 'on-hold', 'completed', 'cancelled', 'refunded', 'failed']
+const str = (v: any, n = 200) => (v == null ? '' : String(v)).trim().slice(0, n)
+const num = (v: any): number | null => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 100) / 100)
+const httpUrl = (v: any): string | null => { const s = str(v, 600); return /^https?:\/\//i.test(s) ? s : null }
+const posId = (v: any): string => { const s = str(v, 40); return /^\d+$/.test(s) && Number(s) > 0 ? s : '' }
+
+/** Prexty's order as the shared automation reads it, or null when it isn't one. */
+export function toNormalOrder(body: any): NormalOrder | null {
+  const externalId = posId(body?.id)
+  const status = str(body?.status, 20).toLowerCase() as OrderStatusWord
+  if (!externalId || !WORDS.includes(status)) return null
+  const c = body?.customer && typeof body.customer === 'object' ? body.customer : {}
+  const a = body?.address && typeof body.address === 'object' ? body.address : null
+  const tracking = str(body?.tracking, 255)
+  return {
+    channel: 'prexty',
+    externalId,
+    number: str(body?.number, 40) || externalId,
+    status,
+    total: num(body?.total) ?? 0,
+    currency: str(body?.currency, 3).toUpperCase() || 'AUD',
+    refundedTotal: num(body?.refunded_total),
+    email: str(c.email, 190).toLowerCase() || null,
+    phone: str(c.mobile ?? c.phone, 40) || null,
+    firstName: str(c.first_name, 80),
+    lastName: str(c.last_name, 80),
+    address: a && (a.address_1 || a.city) ? { address_1: str(a.address_1), address_2: str(a.address_2), city: str(a.city, 120), state: str(a.state, 120), postcode: str(a.postcode, 30), country: str(a.country, 120) } : null,
+    isPos: false,
+    shippingMethod: str(body?.shipping_method, 120) || (body?.fulfilment === 'collection' ? 'Click & Collect' : 'Delivery'),
+    createdAt: str(body?.created_at, 40) || null,
+    // A tracking link the team typed in Prexty goes out with "dispatched".
+    tracking: tracking ? [{ carrier: null, number: httpUrl(tracking) ? null : tracking, url: httpUrl(tracking.match(/https?:\/\/\S+/)?.[0]) }] : null,
+  }
+}
+
+// The Orders board's status for it (lib/orders): staff move it on in Colvy
+// until Prexty reaches an end (dispatched or collected, cancelled, refunded).
+export function boardStatus(n: NormalOrder, body: any): string {
+  if (n.status === 'cancelled' || n.status === 'failed') return 'cancelled'
+  if (n.status === 'refunded') return 'refunded'
+  if (n.status === 'completed') return 'shipped'
+  if (n.status === 'on-hold') return 'on_hold'
+  return body?.fulfilment === 'collection' ? 'click_and_collect' : 'awaiting_shipment'
+}
+
+const payment = (n: NormalOrder, body: any): string =>
+  n.status === 'refunded' ? 'refunded'
+    : n.status === 'failed' ? 'failed'
+    : Number(body?.prexty?.payment_state) === 2 || body?.paid_at ? 'paid'
+    : 'pending'
+
+/** Insert or refresh the order on the Orders board. Returns the orders.id. */
+export async function upsertPrextyOrder(db: any, companyId: string, n: NormalOrder, body: any): Promise<string | null> {
+  const items: any[] = (Array.isArray(body?.items) ? body.items : []).slice(0, 200)
+  const name = `${n.firstName} ${n.lastName}`.trim() || n.email || 'Customer'
+  let contactId: string | null = null
+  try {
+    if (n.email) {
+      const { data } = await db.from('contacts').select('id').eq('company_id', companyId).eq('email', n.email).limit(1)
+      contactId = data?.[0]?.id || null
+    }
+    const pn = phoneNorm(n.phone)
+    if (!contactId && pn) {
+      const { data } = await db.from('contacts').select('id').eq('company_id', companyId).eq('phone_norm', pn).limit(1)
+      contactId = data?.[0]?.id || null
+    }
+  } catch {}
+
+  const src: any = {
+    company_id: companyId,
+    ...(contactId ? { contact_id: contactId } : {}),
+    external_order_id: n.externalId,
+    order_number: n.number,
+    sales_channel: 'prexty',
+    payment_status: payment(n, body),
+    shipping_method: n.shippingMethod || null,
+    primary_sku: str(items[0]?.sku, 80) || null,
+    subtotal: num(body?.subtotal),
+    shipping_total: num(body?.shipping_total),
+    tax_total: num(body?.tax),
+    discount_total: num(body?.discount),
+    total: n.total,
+    currency: n.currency,
+    item_count: items.reduce((s, it) => s + (Number(it?.qty) || 0), 0),
+    customer_name: name,
+    customer_email: n.email,
+    customer_phone: n.phone,
+    customer_phone_norm: phoneNorm(n.phone),
+    customer_note: str(body?.note, 1000) || null,
+    shipping_address: n.address ? { first_name: n.firstName, last_name: n.lastName, ...n.address, phone: n.phone || '', ...(n.email ? { email: n.email } : {}) } : null,
+    order_date: n.createdAt,
+    updated_at: new Date().toISOString(),
+  }
+  const meta = {
+    prexty: {
+      order_url: httpUrl(body?.order_url), admin_url: httpUrl(body?.admin_url),
+      refunded: num(body?.refunded_total) || 0, ready: !!body?.prexty?.ready,
+      collection_outlet: str(body?.collection_outlet, 120) || null,
+    },
+  }
+
+  const { data: prev } = await db.from('orders').select('id, status, shipped_at, metadata, tracking_number')
+    .eq('company_id', companyId).eq('sales_channel', 'prexty').eq('external_order_id', n.externalId).maybeSingle()
+  const st = boardStatus(n, body)
+  let orderId: string
+  if (prev?.id) {
+    const patch: any = { ...src, metadata: { ...(prev.metadata || {}), ...meta } }
+    const tracking = str(body?.tracking, 255)
+    if (tracking && !prev.tracking_number) patch.tracking_number = tracking
+    // Prexty's ends win; before that the team moves it on in Colvy.
+    if (['cancelled', 'refunded'].includes(st) && prev.status !== st) patch.status = st
+    else if (st === 'shipped' && !['shipped', 'delivered', 'cancelled', 'refunded'].includes(prev.status)) {
+      patch.status = 'shipped'; patch.fulfilment_status = 'fulfilled'; patch.flagged = false
+      if (!prev.shipped_at) patch.shipped_at = new Date().toISOString()
+    }
+    await updateResilient(db, 'orders', patch, prev.id)
+    orderId = prev.id
+    if (patch.status && patch.status !== prev.status) {
+      const label = statusMeta(patch.status).label
+      emitIntegrationEvent(companyId, 'order.status_changed', {
+        ...orderEvent(src, orderId, `Order #${src.order_number} is now ${label}`, { 'Old status': statusMeta(prev.status).label, 'New status': label }),
+        dedupeKey: `order.status:${orderId}:${patch.status}`,
+      }, { db })
+    }
+  } else {
+    let outletId: string | null = null
+    if (st === 'click_and_collect') outletId = matchOutletId(await loadLocations(db, companyId), body?.collection_outlet || n.shippingMethod)
+    const ins = await insertResilient(db, 'orders', [{
+      ...src, status: st,
+      ...(outletId ? { store_location_id: outletId } : {}),
+      fulfilment_status: st === 'shipped' ? 'fulfilled' : 'unfulfilled',
+      flagged: false,
+      ...(st === 'shipped' ? { shipped_at: new Date().toISOString() } : {}),
+      ...(str(body?.tracking, 255) ? { tracking_number: str(body?.tracking, 255) } : {}),
+      metadata: meta,
+    }], 'id')
+    if (!ins[0]?.id) return null
+    orderId = ins[0].id
+    try { await insertResilient(db, 'order_events', [{ order_id: orderId, company_id: companyId, type: 'created', detail: 'Order from the Prexty online store', actor_name: 'Prexty' }]) } catch {}
+    emitIntegrationEvent(companyId, 'order.created', {
+      ...orderEvent(src, orderId, `New order #${src.order_number}${src.total ? ` · $${Number(src.total).toFixed(2)}` : ''} · ${src.customer_name}`, { Status: statusMeta(st).label },
+        items.map(it => ({ name: it?.name, sku: it?.sku, quantity: it?.qty, total: it?.total }))),
+      dedupeKey: `order.created:${orderId}`,
+    }, { db })
+  }
+
+  try {
+    await db.from('order_items').delete().eq('order_id', orderId)
+    const rows = items.map(it => {
+      const qty = Number(it?.qty) || 1
+      return {
+        order_id: orderId, company_id: companyId,
+        product_id: posId(it?.product_id) || null,
+        product_name: str(it?.name) || 'Item', sku: str(it?.sku, 80) || null,
+        quantity: qty, unit_price: num(it?.price), total_price: num(it?.total),
+        image_url: httpUrl(it?.image),
+        metadata: { prexty_variant_id: posId(it?.variant_id) || null },
+      }
+    })
+    if (rows.length) await insertResilient(db, 'order_items', rows)
+  } catch {}
+  return orderId
+}
+
+/** event "online_order": the board, carts, and the order automation. */
+export async function prextyOnlineOrder(db: any, companyId: string, body: any) {
+  const n = toNormalOrder(body)
+  if (!n) return { ok: true, handled: false, reason: 'Not an order Colvy can read (no id or status)' }
+
+  let orderId: string | null = null
+  try { orderId = await upsertPrextyOrder(db, companyId, n, body) } catch (e: any) { console.error('[prexty order] board', e?.message || e) }
+
+  // They bought: their abandoned carts are done.
+  if (!['cancelled', 'failed', 'refunded'].includes(n.status)) {
+    try {
+      await recoverAbandonedCarts(db, companyId, {
+        id: n.externalId, number: n.number, total: n.total.toFixed(2),
+        status: n.status === 'on-hold' ? 'on-hold' : n.status === 'completed' ? 'completed' : 'processing',
+        billing: { email: n.email, phone: n.phone },
+      })
+    } catch (e: any) { console.error('[prexty order] cart recovery', e?.message || e) }
+  }
+
+  await runOrderAutomation(db, companyId, n, {
+    priorConversationId: async (d, cid, o) => {
+      const { data } = await d.from('orders').select('conversation_id').eq('company_id', cid).eq('sales_channel', 'prexty').eq('external_order_id', o.externalId).maybeSingle()
+      return data?.conversation_id || null
+    },
+    // Prexty sends the order as it is now, so a cancelled status is real.
+    persist: async (d, cid, o, r) => {
+      const patch: any = { conversation_id: r.conversationId, attribution: r.attribution, attributed_at: r.attribution ? new Date().toISOString() : null }
+      if (r.contactId) patch.contact_id = r.contactId
+      await d.from('orders').update(patch).eq('company_id', cid).eq('sales_channel', 'prexty').eq('external_order_id', o.externalId)
+    },
+  })
+  return { ok: true, handled: true, order: orderId, status: n.status }
+}
