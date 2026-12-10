@@ -225,6 +225,7 @@ export default function PrextyIntegration() {
                 'Add the order webhook to Prexty and new orders land in the right conversation, matched by email or phone, with the outlet shown.',
                 'Paste the same webhook address into Prexty (Integrated Apps, then Colvy) and the register gets a Text receipt button: the customer is texted a link to their receipt from your business number.',
                 'With it in Prexty, orders from your Prexty online store come in like WooCommerce or Shopify orders: in the customer’s conversation and on Orders, with an alert, and Order Automation texts them as the order is paid, dispatched or collected.',
+                'Sales rung up on the register come in too, as WooCommerce’s in-store copies did: on Orders as In store, and for a customer with an email or mobile in their conversation with an In-store sale alert. Nothing is sent to the customer.',
                 'With it in Prexty, shoppers who leave your Prexty online store at checkout show up as abandoned carts. Turn on “Message shoppers who leave checkout” in Order Automation and each gets one reminder.',
                 'Shoppers can ask to be told when a sold-out product is back. They show on Waitlists, and are texted when Prexty has it in stock again.',
               ].map((t, i) => (
