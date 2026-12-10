@@ -28,7 +28,7 @@ import { claimOrderThread, recordOrderThread, claimedConversation } from '@/lib/
 export type OrderStatusWord = 'pending' | 'processing' | 'on-hold' | 'completed' | 'cancelled' | 'refunded' | 'failed'
 
 export type NormalOrder = {
-  channel: 'woocommerce' | 'shopify'
+  channel: 'woocommerce' | 'shopify' | 'prexty'
   externalId: string            // the store's numeric order id, as text
   number: string                // what the customer sees, e.g. 1042
   status: OrderStatusWord
@@ -62,6 +62,15 @@ const NEGATIVE_RACE_STATUSES = ['cancelled', 'failed']
 const THANKYOU = ['processing', 'on-hold', 'completed']
 const money = (n: any) => `$${(Number(n) || 0).toFixed(2)}`
 
+// The number order_chat_events (its once-per-status claims, the announcement,
+// the line) knows an order by. WooCommerce and Shopify use the order's own id,
+// as they always have; their ids don't overlap. Prexty's online store numbers
+// its orders from 1, which a WooCommerce order in the same workspace may have
+// used, so its claims sit in a range of their own.
+export const PREXTY_CLAIM_BASE = 9_000_000_000_000_000
+export const orderClaimId = (o: Pick<NormalOrder, 'channel' | 'externalId'>): number =>
+  o.channel === 'prexty' ? PREXTY_CLAIM_BASE + Number(o.externalId) : Number(o.externalId)
+
 // A key for tables that store one row per order (review_requests): plain for
 // WooCommerce as it always was, channel-prefixed otherwise so two stores in one
 // workspace can never collide.
@@ -94,7 +103,7 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
     if (live) { negativeButActuallyLive = true; resolvedLiveStatus = live }
   }
   const badgeStatus = negativeButActuallyLive ? (resolvedLiveStatus || 'processing') : status
-  const dupeKey = { company_id: companyId, order_id: Number(o.externalId), status }
+  const dupeKey = { company_id: companyId, order_id: orderClaimId(o), status }
 
   // A store sends a new order's first events together. Only the first delivery
   // finds or makes the customer and their conversation; the other waits for
@@ -240,8 +249,8 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
     const line = `Order #${o.number} — ${badgeStatus || 'received'} · ${money(o.total)}`
     // One line per order, updated as its status changes (lib/order-line).
     const { hadLine } = await upsertOrderLine(db, {
-      companyId, conversationId: conv.id, orderId: o.externalId, content: line,
-      metadata: { order_event: true, order_id: o.externalId, status: badgeStatus, channel: o.channel },
+      companyId, conversationId: conv.id, orderId: o.externalId, claimId: dupeKey.order_id, content: line,
+      metadata: { order_event: true, order_id: o.externalId, status: badgeStatus, channel: o.channel, ...(o.number ? { order_number: o.number } : {}) },
     })
     // One "New order" per order; after that only a real change alerts
     // ("Order completed", "Order refunded"…), not pending → paid again.

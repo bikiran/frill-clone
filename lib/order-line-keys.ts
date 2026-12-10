@@ -8,14 +8,21 @@
 // (lib/order-line now claims it once), and merging two conversations that each
 // had the order brings both lines together. This hides the repeats.
 
-/** The order a thread line is for: `woo:<id>` / `shopify:<id>`, `prexty:<sale id>`, or null for anything else. */
+/** Which store an order line's order is from: 'woo' (WooCommerce lines carry no channel), 'shopify' or 'prexty'. */
+export function lineStore(md: any): string {
+  const c = String(md?.channel || '').toLowerCase()
+  return c === 'shopify' || c === 'prexty' ? c : 'woo'
+}
+
+/**
+ * The order a thread line is for: `woo:<id>` / `shopify:<id>` / `prexty:<id>` (an online store order), or
+ * `prexty-sale:<sale id>` (an in-store sale), or null for anything else.
+ */
 export function orderLineKey(m: any): string | null {
   if (!m || m.sender_type !== 'system') return null
   const md = m.metadata || {}
-  if (md.order_event && md.order_id != null && String(md.order_id) !== '') {
-    return `${String(md.channel || '').toLowerCase() === 'shopify' ? 'shopify' : 'woo'}:${md.order_id}`
-  }
-  if (md.prexty_order && md.prexty_order_id != null && String(md.prexty_order_id) !== '') return `prexty:${md.prexty_order_id}`
+  if (md.order_event && md.order_id != null && String(md.order_id) !== '') return `${lineStore(md)}:${md.order_id}`
+  if (md.prexty_order && md.prexty_order_id != null && String(md.prexty_order_id) !== '') return `prexty-sale:${md.prexty_order_id}`
   return null
 }
 

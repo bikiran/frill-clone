@@ -2935,17 +2935,18 @@ export function useInboxController() {
       })()
     }
     const norm = (p: string) => (p || '').replace(/\D/g, '').slice(-9)
-    // Shopify orders live in the operational orders table. Shape them like the
-    // WooCommerce rows this panel renders (WooCommerce status words, so the
-    // badges work; line_items[].image.src; billing) and tag them so the
-    // WooCommerce-only actions and enrichment leave them alone.
+    // Shopify and Prexty online store orders live in the operational orders
+    // table. Shape them like the WooCommerce rows this panel renders
+    // (WooCommerce status words, so the badges work; line_items[].image.src;
+    // billing) and tag them with their store so the WooCommerce-only actions and
+    // enrichment leave them alone.
     const shopifyOrders = async (e: string | null, p: string | null): Promise<any[]> => {
       if (!e && !p) return []
       const or = [e ? `customer_email.eq.${e.toLowerCase()}` : '', p && norm(p).length >= 8 ? `customer_phone_norm.eq.${norm(p)}` : ''].filter(Boolean).join(',')
       if (!or) return []
       const { data, error } = await (supabase as any).from('orders')
-        .select('id, external_order_id, order_number, status, payment_status, fulfilment_status, total, currency, order_date, customer_email, customer_name, customer_phone, shipping_address, shipping_method, shipping_total, metadata, order_items(product_name, quantity, sku, total_price, image_url, product_id)')
-        .eq('company_id', companyId).eq('sales_channel', 'shopify').or(or)
+        .select('id, sales_channel, external_order_id, order_number, status, payment_status, fulfilment_status, total, currency, order_date, customer_email, customer_name, customer_phone, shipping_address, shipping_method, shipping_total, metadata, order_items(product_name, quantity, sku, total_price, image_url, product_id)')
+        .eq('company_id', companyId).in('sales_channel', ['shopify', 'prexty']).or(or)
         .order('order_date', { ascending: false }).limit(50)
       if (error) return []
       const panelStatus = (r: any) => r.status === 'cancelled' ? 'cancelled'
@@ -2953,14 +2954,20 @@ export function useInboxController() {
         : r.payment_status === 'failed' ? 'failed'
         : (r.status === 'shipped' || r.status === 'delivered' || r.fulfilment_status === 'fulfilled') ? 'completed'
         : r.payment_status === 'pending' ? 'pending' : 'processing'
-      return (data || []).map((r: any) => ({
-        id: r.id, woo_order_id: `shopify-${r.external_order_id}`, order_number: r.order_number,
-        status: panelStatus(r), total: r.total, currency: r.currency, order_date: r.order_date,
-        customer_email: r.customer_email, customer_name: r.customer_name, billing: r.shipping_address || null,
-        shipping_method: r.shipping_method, shipping_total: r.shipping_total, total_refunded: Number(r.metadata?.shopify?.refunded) || 0,
-        line_items: (r.order_items || []).map((li: any) => ({ name: li.product_name, quantity: li.quantity, sku: li.sku, total: li.total_price, product_id: li.product_id, image: li.image_url ? { src: li.image_url } : null })),
-        _channel: 'shopify', shop: r.metadata?.shopify?.shop || null, status_url: r.metadata?.shopify?.status_url || null, external_order_id: r.external_order_id,
-      }))
+      return (data || []).map((r: any) => {
+        const store = r.sales_channel === 'prexty' ? 'prexty' : 'shopify'
+        return {
+          id: r.id, woo_order_id: `${store}-${r.external_order_id}`, order_number: r.order_number,
+          status: panelStatus(r), total: r.total, currency: r.currency, order_date: r.order_date,
+          customer_email: r.customer_email, customer_name: r.customer_name, billing: r.shipping_address || null,
+          shipping_method: r.shipping_method, shipping_total: r.shipping_total, total_refunded: Number(r.metadata?.[store]?.refunded) || 0,
+          line_items: (r.order_items || []).map((li: any) => ({ name: li.product_name, quantity: li.quantity, sku: li.sku, total: li.total_price, product_id: li.product_id, image: li.image_url ? { src: li.image_url } : null })),
+          _channel: store, external_order_id: r.external_order_id,
+          ...(store === 'shopify'
+            ? { shop: r.metadata?.shopify?.shop || null, status_url: r.metadata?.shopify?.status_url || null }
+            : { admin_url: r.metadata?.prexty?.admin_url || null, status_url: r.metadata?.prexty?.order_url || null }),
+        }
+      })
     }
     // The Shopify customer for the card when there's no WooCommerce one.
     const shopifyCustomer = async (e: string | null, p: string | null) => {
@@ -4548,7 +4555,7 @@ export function useInboxController() {
   useEffect(() => {
     if (!companyId || wooOrders.length === 0) return
     const toEnrich = wooOrders.filter((o: any) => {
-      if (o._channel === 'shopify') return false   // already complete; not a WooCommerce order
+      if (o._channel) return false   // a Shopify or Prexty order: already complete; not a WooCommerce order
       const id = String(o.order_id)
       if (!id || enrichedOrdersRef.current.has(id)) return false
       const needsImg = !Array.isArray(o.line_items) || o.line_items.some((li: any) => !li?.image?.src)

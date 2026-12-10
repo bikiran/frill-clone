@@ -11,7 +11,7 @@
 // after "completed"): lib/order-line-keys.
 
 import { claimEvent } from '@/lib/order-alerts'
-import { statusMovesOn } from '@/lib/order-line-keys'
+import { statusMovesOn, lineStore } from '@/lib/order-line-keys'
 
 const sleepFor = (ms: number) => new Promise(r => setTimeout(r, ms))
 
@@ -19,6 +19,8 @@ export async function upsertOrderLine(db: any, o: {
   companyId: string
   conversationId: string
   orderId: string | number
+  // The number order_chat_events knows the order by (lib/order-automation orderClaimId); the order id by default.
+  claimId?: number
   content: string
   metadata: Record<string, any>
   waitMs?: number
@@ -28,7 +30,9 @@ export async function upsertOrderLine(db: any, o: {
   const find = async () => {
     const { data } = await db.from('messages').select('id, metadata')
       .eq('conversation_id', o.conversationId).order('created_at', { ascending: true })
-    return (data || []).find((m: any) => m.metadata?.order_event && String(m.metadata?.order_id) === String(o.orderId)) || null
+    // The same order of the same store: a Prexty order and a WooCommerce order can share a number.
+    const store = lineStore(o.metadata)
+    return (data || []).find((m: any) => m.metadata?.order_event && String(m.metadata?.order_id) === String(o.orderId) && lineStore(m.metadata) === store) || null
   }
   const insert = async () => {
     const { data } = await db.from('messages').insert({
@@ -40,7 +44,7 @@ export async function upsertOrderLine(db: any, o: {
 
   let prior: any = await find()
   if (!prior) {
-    const id = Number(o.orderId)
+    const id = o.claimId ?? Number(o.orderId)
     const mine = Number.isSafeInteger(id) && id > 0
       ? await claimEvent(db, o.companyId, id, `line:${o.conversationId}`, { conversation_id: o.conversationId })
       : true

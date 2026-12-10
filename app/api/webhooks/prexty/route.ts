@@ -10,6 +10,7 @@ import { claimEvent } from '@/lib/order-alerts'
 import { textReceipt } from '@/lib/receipt-text'
 import { phoneKey, toE164 } from '@/lib/phone'
 import { prextyCartAbandoned, prextyCartRecovered, prextyWaitlistJoin, prextyStockBack } from '@/lib/prexty-store'
+import { prextyOnlineOrder } from '@/lib/prexty-orders'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,9 +40,12 @@ const admin = () => createClient(
 // Prexty's online store also sends abandoned carts and back-in-stock sign-ups
 // and restocks here (STORE_EVENTS below, lib/prexty-store).
 
-// Online store events (lib/prexty-store): cart.abandoned, cart.recovered,
-// waitlist.join and stock.back. Each answers 200 with what Colvy did.
+// Online store events: cart.abandoned, cart.recovered, waitlist.join and
+// stock.back (lib/prexty-store), and online_order, an online store order paid,
+// dispatched or collected, cancelled or refunded (lib/prexty-orders). Each
+// answers 200 with what Colvy did.
 const STORE_EVENTS: Record<string, (db: any, companyId: string, body: any) => Promise<any>> = {
+  'online_order': prextyOnlineOrder,
   'cart.abandoned': prextyCartAbandoned,
   'cart.recovered': prextyCartRecovered,
   'waitlist.join': prextyWaitlistJoin,
@@ -161,7 +165,7 @@ export async function POST(req: NextRequest) {
     // Prexty's online store: abandoned carts and back-in-stock (lib/prexty-store).
     const storeEvent = Object.prototype.hasOwnProperty.call(STORE_EVENTS, evt) ? STORE_EVENTS[evt] : null
     if (storeEvent) {
-      await logWebhookEvent({ source: 'prexty', eventType: evt, companyId, payload: { cart: body?.cart?.id ?? null, product: body?.product?.id ?? null, items: Array.isArray(body?.items) ? body.items.length : null } })
+      await logWebhookEvent({ source: 'prexty', eventType: evt, companyId, payload: { cart: body?.cart?.id ?? null, product: body?.product?.id ?? null, order: evt === 'online_order' ? (body?.number ?? body?.id ?? null) : null, status: evt === 'online_order' ? (body?.status ?? null) : null, items: Array.isArray(body?.items) ? body.items.length : null } })
       return NextResponse.json(await storeEvent(db, companyId, body))
     }
 

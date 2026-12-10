@@ -126,6 +126,7 @@ export function mapWooPayment(woo?: string | null): string {
 export const CHANNEL_META: Record<string, { label: string; icon: string }> = {
   shopify: { label: 'Shopify', icon: '🛍️' },
   woocommerce: { label: 'WooCommerce', icon: '🟣' },
+  prexty: { label: 'Prexty online store', icon: '🛒' },
   ebay: { label: 'eBay', icon: '🏷️' },
   amazon: { label: 'Amazon', icon: '📦' },
   pos: { label: 'POS', icon: '🧾' },

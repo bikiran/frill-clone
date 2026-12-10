@@ -62,7 +62,7 @@ export default function ContactPanelBody() {
   // for the refresh behind cached ones), open it on the Orders page instead.
   const [ringOrder, setRingOrder] = useState<string | null>(null)
   // Send receipt for one of this customer's orders (WooCommerce / Prexty, by its number).
-  const [receiptFor, setReceiptFor] = useState<{ wooOrderId: number | string } | null>(null)
+  const [receiptFor, setReceiptFor] = useState<{ wooOrderId?: number | string; orderId?: string } | null>(null)
   useEffect(() => {
     if (!orderFocus) return
     if ((orderFocus.convId && orderFocus.convId !== selected?.id) || activePanel !== 'orders') { setOrderFocus(null); return }
@@ -1150,7 +1150,14 @@ export default function ContactPanelBody() {
                     {/* Per-order actions. Shopify orders get the same actions —
                         the routes see the "shopify-<id>" order id and make the
                         change in Shopify (lib/shopify-order-actions). */}
-                    {o._channel === 'shopify' ? (
+                    {o._channel === 'prexty' ? (
+                    // A Prexty online store order: it's changed in Prexty, so only what Colvy can do here.
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+                      {companyId && <button type="button" onClick={() => setReceiptFor({ orderId: o.id })} style={miniBtn('var(--ink)')}>Send receipt</button>}
+                      {o.admin_url && <a href={o.admin_url} target="_blank" rel="noopener noreferrer" style={{ ...miniBtn('#c0262d'), textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>Open in Prexty</a>}
+                      {o.status_url && <button type="button" onClick={() => { navigator.clipboard?.writeText(o.status_url); showToast('Order link copied') }} style={miniBtn('var(--slate)')}>Copy order link</button>}
+                    </div>
+                    ) : o._channel === 'shopify' ? (
                     <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
                       {!['cancelled', 'refunded'].includes(String(o.status || '').toLowerCase()) && (
                         <button type="button" onClick={() => openOrderEditor(payload)} style={miniBtn('var(--coral)')}>Edit</button>
