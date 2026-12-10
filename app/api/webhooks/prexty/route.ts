@@ -11,6 +11,8 @@ import { textReceipt } from '@/lib/receipt-text'
 import { phoneKey, toE164 } from '@/lib/phone'
 import { prextyCartAbandoned, prextyCartRecovered, prextyWaitlistJoin, prextyStockBack } from '@/lib/prexty-store'
 import { prextyOnlineOrder } from '@/lib/prexty-orders'
+import { upsertRegisterSale, saleWord, saleAlertTitle } from '@/lib/prexty-sales'
+import { logEnquiryReopened } from '@/lib/conversation-timeline'
 
 export const dynamic = 'force-dynamic'
 
@@ -172,7 +174,13 @@ export async function POST(req: NextRequest) {
     // ── Parse the order (tolerant) ───────────────────────────────────────────
     const orderId = pick(body, 'id', 'order_id', 'orderId', 'data.id', 'order.id', 'data.order_id', 'invoice_id')
     const orderNo = pick(body, 'order_number', 'number', 'invoice_no', 'reference', 'data.order_number', 'order.order_number') || orderId
-    const status = String(pick(body, 'status', 'order_status', 'payment_status', 'state', 'data.status') || 'completed').toLowerCase()
+    // A register sale Prexty sends by itself, each one it used to copy into
+    // WooCommerce (lib/prexty-sales): on the Orders board, and for a customer
+    // with an email or mobile their conversation's line and one team alert.
+    // The customer is never messaged.
+    const isSale = evt === 'pos.sale'
+    const rawStatus = String(pick(body, 'status', 'order_status', 'payment_status', 'state', 'data.status') || 'completed').toLowerCase()
+    const status = isSale ? saleWord(rawStatus) : rawStatus
     const total = pick(body, 'total', 'grand_total', 'amount', 'total_amount', 'payable', 'data.total', 'order.total')
     const currency = pick(body, 'currency', 'currency_code', 'data.currency')
     const outletId = pick(body, 'outlet_id', 'outletId', 'store_id', 'location_id', 'branch_id', 'data.outlet_id')
@@ -244,6 +252,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, handled: false, reason: 'Nothing to attach: the sale has no id and no customer details' })
     }
 
+    // The sale as the Orders board keeps it (lib/prexty-sales).
+    const boardSale = (contactId: string | null, conversationId: string | null) => upsertRegisterSale(db, companyId, {
+      saleId: String(orderId || orderNo), saleNo: String(orderNo || orderId), word: saleWord(status),
+      total: num(total), currency: currency ? String(currency) : null, createdAt: createdAt ? String(createdAt) : null,
+      locationId: shopLoc, outlet: shopName || outletName || null, contactId, conversationId,
+      name: custName, email, phone: phone ? String(phone) : null, items,
+    }, body).catch(() => null)
+
+    // A walk-in: on the Orders board, as WooCommerce's copy was, but no
+    // customer to file it under and no alert.
+    if (isSale && !email && !phone) {
+      const boardId = await boardSale(null, null)
+      return NextResponse.json({ ok: true, handled: true, walkIn: true, order: orderNo, board: boardId })
+    }
+
     // ── Find-or-create the contact (email, else phone) ───────────────────────
     let contact: any = null
     if (email) {
@@ -267,15 +290,23 @@ export async function POST(req: NextRequest) {
     } else if (prextyCustomerId && !contact.prexty_customer_id) {
       db.from('contacts').update({ prexty_customer_id: Number(prextyCustomerId) || null }).eq('id', contact.id).then(() => {}, () => {})
     }
+    // A customer nobody has placed yet belongs to the shop they buy at, as WooCommerce's in-store copies had it.
+    if (isSale && shopLoc && contact?.id && !contact.location_id) {
+      try { await db.from('contacts').update({ location_id: shopLoc }).eq('id', contact.id).is('location_id', null) } catch {}
+    }
 
     // ── Compose the order line ───────────────────────────────────────────────
     const outletLabel = shopName || outletName || (outletId != null ? `Outlet ${outletId}` : null)
     const totalStr = total != null ? `${money(total)}${currency ? ` ${currency}` : ''}` : null
-    const content = [
-      `🧾 POS order #${orderNo} — ${status}`,
-      totalStr ? `· ${totalStr}` : '',
-      outletLabel ? `at ${outletLabel}` : '',
-    ].filter(Boolean).join(' ')
+    // "In-store sale R51621 at Roxy Aquarium Somerton · $2,620.00", as the
+    // WooCommerce copies read; a refund or cancellation says so.
+    const content = isSale
+      ? [`In-store sale ${orderNo}${outletLabel ? ` at ${outletLabel}` : ''}`, status === 'refunded' || status === 'cancelled' ? status : '', totalStr || ''].filter(Boolean).join(' · ')
+      : [
+        `🧾 POS order #${orderNo} — ${status}`,
+        totalStr ? `· ${totalStr}` : '',
+        outletLabel ? `at ${outletLabel}` : '',
+      ].filter(Boolean).join(' ')
     const itemLine = items.length ? items.map(i => `${i.qty}× ${i.name}`).join(', ') : null
 
     // ── Thread into the contact's most recent conversation, else create one ──
@@ -286,6 +317,9 @@ export async function POST(req: NextRequest) {
         .order('last_message_at', { ascending: false }).limit(1)
       conv = recent?.[0] || null
     }
+    const isNewConv = !conv
+    // Their mobile on the thread, so a text reply lands back in it.
+    const convPhone = phone ? (toE164(String(phone)) || null) : null
     if (!conv) {
       const { data: newConv } = await db.from('conversations').insert({
         company_id: companyId, channel: 'prexty',
@@ -293,6 +327,7 @@ export async function POST(req: NextRequest) {
         contact_id: contact?.id || null, status: 'open',
         is_unread: true, unread_count: 1,
         last_message: content.slice(0, 200), last_message_at: new Date().toISOString(),
+        ...(isSale && convPhone ? { sms_number: convPhone, sms_enabled: true } : {}),
         ...(shopLoc ? { assigned_location_id: shopLoc, assigned_auto: true } : {}),
       }).select().maybeSingle()
       conv = newConv
@@ -327,9 +362,33 @@ export async function POST(req: NextRequest) {
     // One sale, one alert: the receipt is claimed the same way its WooCommerce
     // copy claims it (lib/order-alerts), so whichever arrives first announces
     // the sale and the other stays quiet. A status change still alerts.
-    const announce = !isReceiptText && (changed || (isNew && (!orderNo || await claimEvent(db, companyId, 0, `announced_pos:${String(orderNo).trim().slice(0, 80)}`))))
+    // A register sale claims it whether or not its line is new: texting the
+    // receipt can post the line first, and that alerts nobody.
+    const claimSale = () => orderNo ? claimEvent(db, companyId, 0, `announced_pos:${String(orderNo).trim().slice(0, 80)}`) : Promise.resolve(isNew)
+    const firstAlert = isSale ? await claimSale() : false
+    const saleAlert = isSale ? saleAlertTitle({ first: firstAlert, word: changed ? saleWord(status) : 'completed', saleNo: String(orderNo), shop: outletLabel }) : null
+    const announce = isSale ? !!saleAlert
+      : !isReceiptText && (changed || (isNew && (!orderNo || await claimEvent(db, companyId, 0, `announced_pos:${String(orderNo).trim().slice(0, 80)}`))))
+    const buyer = custName || contact?.name || email || phone || 'a customer'
 
-    if (isNew || changed) {
+    if (isSale && (isNew || changed)) {
+      // As WooCommerce's in-store copies did: the thread shows the sale, and
+      // a closed one reopens for it, but it isn't marked unread; the alert
+      // is what tells the team.
+      const reopen = isNew && !isNewConv && ['closed', 'resolved'].includes(String(conv.status || ''))
+      if (reopen) { try { await logEnquiryReopened(db, { conversationId: conv.id, companyId, prevStatus: conv.status, actorName: buyer, via: 'order' }) } catch {} }
+      await db.from('conversations').update({
+        last_message: content.slice(0, 200), last_message_at: new Date().toISOString(),
+        ...(reopen ? { status: 'open' } : {}),
+        ...(convPhone && !conv.sms_number ? { sms_number: convPhone, sms_enabled: true } : {}),
+      }).eq('id', conv.id)
+    }
+    if (isSale && saleAlert) {
+      try { await notifyCompany({ db, companyId, type: 'order', message: `${saleAlert} from ${buyer}${totalStr ? ` — ${totalStr}` : ''}`, actorName: buyer, conversationId: conv.id }) } catch {}
+      try { await pushInboundMessage({ companyId, conversationId: conv.id, title: saleAlert, body: `${buyer}${totalStr ? ` — ${totalStr}` : ''}`, route: `/conversation/${conv.id}` }) } catch {}
+    }
+
+    if (!isSale && (isNew || changed)) {
       await db.from('conversations').update({
         last_message: content.slice(0, 200), last_message_at: new Date().toISOString(),
         is_unread: true, status: 'open', unread_count: (conv.unread_count || 0) + 1,
@@ -359,6 +418,24 @@ export async function POST(req: NextRequest) {
         dedupeKey: `prexty:${orderId}:${status}`,
       }, { db })
     }
+    if (isSale && (isNew || changed)) {
+      emitIntegrationEvent(companyId, isNew ? 'order.created' : 'order.status_changed', {
+        title: isNew ? `In-store sale ${orderNo}${totalStr ? ` · ${totalStr}` : ''} · ${buyer}` : `In-store sale ${orderNo} is now ${status}`,
+        summary: itemLine,
+        path: `/admin/inbox?conversation=${conv.id}`,
+        customer: { name: custName || null, email, phone },
+        fields: { Total: totalStr, Status: status, Outlet: outletLabel, Source: 'Prexty POS' },
+        data: { order: { channel: 'pos', id: orderId, number: orderNo, status, total: total != null ? Number(total) : null, currency: currency || null, outlet: outletLabel, items, created_at: createdAt || null } },
+        dedupeKey: `prexty:${orderId}:${status}`,
+      }, { db })
+    }
+
+    // The register sale on the Orders board, and its receipt under the customer.
+    let boardId: string | null = null
+    if (isSale) {
+      boardId = await boardSale(contact?.id || null, conv.id)
+      if (contact?.id && receiptId) { try { await db.from('prexty_receipts').update({ contact_id: contact.id }).eq('id', receiptId).eq('company_id', companyId) } catch {} }
+    }
 
     db.from('prexty_integrations').update({ last_synced_at: new Date().toISOString() }).eq('company_id', companyId).then(() => {}, () => {})
 
@@ -375,7 +452,7 @@ export async function POST(req: NextRequest) {
         : { ok: true, sent: false, optedOut: !!(t as any).optedOut, error: (t as any).error, conversationId: conv.id })
     }
 
-    return NextResponse.json({ ok: true, conversationId: conv.id, order: orderNo, deduped: !isNew && !changed })
+    return NextResponse.json({ ok: true, conversationId: conv.id, order: orderNo, deduped: !isNew && !changed, ...(isSale ? { handled: true, board: boardId, alerted: !!saleAlert } : {}) })
   } catch (e: any) {
     console.error('[prexty webhook]', e)
     await logWebhookEvent({ source: 'prexty', status: 'error', error: e?.message })
