@@ -308,6 +308,9 @@ export async function POST(req: NextRequest) {
         outletLabel ? `at ${outletLabel}` : '',
       ].filter(Boolean).join(' ')
     const itemLine = items.length ? items.map(i => `${i.qty}× ${i.name}`).join(', ') : null
+    // A register sale's chat line stays on one line, as WooCommerce's copies read;
+    // its items are kept in the line's metadata and listed on the order.
+    const lineText = itemLine && !isSale ? `${content}\n${itemLine}` : content
 
     // ── Thread into the contact's most recent conversation, else create one ──
     let conv: any = null
@@ -340,9 +343,28 @@ export async function POST(req: NextRequest) {
     if (!conv) return NextResponse.json({ ok: true, handled: false, reason: 'Kept the sale, but could not open a conversation for it' })
 
     // ── Idempotency: one line per (order), updated in place on status change ─
-    const { data: priorMsgs } = await db.from('messages')
-      .select('id, metadata').eq('conversation_id', conv.id)
-    const prior = (priorMsgs || []).find((m: any) => m.metadata?.prexty_order && String(m.metadata?.prexty_order_id) === String(orderId))
+    // Looked for in all of the business's conversations, not only the one
+    // this delivery landed in: the customer may have started another since
+    // (a text, a call), and the receipt texted at the counter can sit in a
+    // different thread. Seen live: one register sale with two lines.
+    const findPrior = async () => {
+      const { data } = await db.from('messages')
+        .select('id, metadata, conversation_id').eq('company_id', companyId)
+        .eq('sender_type', 'system').eq('metadata->>prexty_order_id', String(orderId))
+        .order('created_at', { ascending: true }).limit(20)
+      return (data || []).find((m: any) => m.metadata?.prexty_order) || null
+    }
+    let prior: any = await findPrior()
+    // Two deliveries at once (Prexty's "processing" and "completed" can be
+    // sent together): the first claims the line, the other waits for it.
+    const saleKey = Number(orderId)
+    if (!prior && Number.isSafeInteger(saleKey) && saleKey > 0
+      && !(await claimEvent(db, companyId, saleKey, 'prexty_sale_line', { conversation_id: conv.id }))) {
+      for (let waited = 0; !prior && waited < 5000; waited += 250) {
+        await new Promise(r => setTimeout(r, 250))
+        prior = await findPrior()
+      }
+    }
 
     const meta = { prexty_order: true, prexty_order_id: orderId, order_number: orderNo, status, outlet_id: outletId ?? null, outlet: outletLabel, location_id: shopLoc, items, created_at: createdAt || null }
     let isNew = false
@@ -350,13 +372,13 @@ export async function POST(req: NextRequest) {
     if (prior) {
       if (prior.metadata?.status !== status) {
         changed = true
-        await db.from('messages').update({ content: itemLine ? `${content}\n${itemLine}` : content, metadata: meta }).eq('id', prior.id)
+        await db.from('messages').update({ content: lineText, metadata: meta }).eq('id', prior.id)
       }
     } else {
       isNew = true
       await db.from('messages').insert({
         conversation_id: conv.id, company_id: companyId, sender_type: 'system',
-        content: itemLine ? `${content}\n${itemLine}` : content,
+        content: lineText,
         metadata: meta,
       })
     }

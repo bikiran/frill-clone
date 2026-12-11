@@ -458,9 +458,9 @@ export default function ThreadMessages() {
               else if (orderStatus === 'completed') { kind = 'placed'; accent = '#16a34a'; title = 'Order completed' }
               else { kind = 'placed'; accent = '#16a34a'; title = 'Order placed' }
             }
-            // A Prexty in-store sale reads as one, naming the receipt and the
-            // shop: "In-store sale · Receipt R49971 · Roxy Aquarium Somerton ·
-            // Order #125043 · $31.84". Newer lines carry it in metadata;
+            // A Prexty in-store sale reads as one line, naming the receipt and
+            // the shop: "In-store sale · Receipt R49971 · Roxy Aquarium Somerton ·
+            // Order #125043 · $31.84". Its items are on the order it opens. Newer lines carry it in metadata;
             // older ones are matched to the order in the panel.
             let posLine: string | null = null
             if (kind || sm.prexty_order) {
@@ -479,7 +479,6 @@ export default function ThreadMessages() {
                 else if (orderStatus === 'cancelled' || orderStatus === 'failed') { kind = 'failed'; accent = '#dc2626'; title = 'In-store sale cancelled' }
                 else { kind = 'placed'; accent = '#16a34a'; title = 'In-store sale' }
                 posLine = [saleId ? `Receipt ${saleId}` : '', shop, num ? `Order #${num}` : '', amt].filter(Boolean).join(' · ')
-                if (sm.prexty_order && Array.isArray(sm.items) && sm.items.length) posLine += ` · ${sm.items.map((i: any) => `${i.qty}× ${i.name}`).join(', ')}`
               }
             }
 

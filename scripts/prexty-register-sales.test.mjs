@@ -272,5 +272,27 @@ console.log('A customer the team already talks to')
   ok(board()[0].store_location_id === 'loc-somerton', 'the sale itself is filed under the shop it was rung up at', board()[0])
 }
 
+console.log('One line, whatever conversation the customer is in now')
+{
+  fresh()
+  await post(sale({ status: 'processing' }))
+  ok(lines().length === 1 && !lines()[0].content.includes('\n') && !/Test Plant/.test(lines()[0].content), 'the line is one line, without the items', lines().map(m => m.content))
+  ok(Array.isArray(lines()[0].metadata?.items) && lines()[0].metadata.items[0]?.name === 'Test Plant', 'the items are kept with the line', lines()[0].metadata)
+  // The customer texts in later: a newer conversation of theirs.
+  const first = tables.conversations[0]
+  tables.conversations.push({ id: 'cv-new', company_id: CO, contact_id: first.contact_id, channel: 'sms', status: 'open', is_unread: false, unread_count: 0, last_message_at: new Date(Date.now() + 60000).toISOString() })
+  await post(sale({ status: 'completed' }))
+  ok(lines().length === 1 && lines()[0].conversation_id === first.id && lines()[0].metadata.status === 'completed', 'delivered: the same line updates, not a second line in the new conversation', lines().map(m => [m.conversation_id, m.metadata?.status]))
+  await post(sale({ status: 'refunded' }))
+  ok(lines().length === 1 && /refunded/.test(lines()[0].content), 'refunded: still that one line', lines().map(m => m.content))
+}
+
+console.log('Two deliveries at once')
+{
+  fresh()
+  await Promise.all([post(sale({ status: 'processing' })), post(sale({ status: 'completed' }))])
+  ok(lines().length === 1, 'one line', lines().map(m => [m.conversation_id, m.metadata?.status]))
+}
+
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nAll checks passed')
 process.exit(failures ? 1 : 0)
