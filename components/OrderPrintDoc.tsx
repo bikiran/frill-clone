@@ -195,9 +195,7 @@ function PackingSlip({ order, items, notes, sentByKey, oosByKey, company, from, 
   const inclGst = gstF > 1
   const isClickCollectSlip = isClickCollect(order)
   const customerNote = order.customer_note || order.note || ''
-  // Newest first, as the order's Heads-up shows them.
-  const internalNotes = (notes || []).filter((n: any) => (n.body || '').trim()).slice().reverse()
-  const headsUpCount = internalNotes.length + (customerNote ? 1 : 0)
+  const internalNotes = (notes || []).filter((n: any) => (n.body || '').trim())
   const contacts = contactLines(company, from)
   const th: React.CSSProperties = { textAlign: 'left', fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b', padding: '8px 8px', borderBottom: '2px solid #0f172a' }
   const td: React.CSSProperties = { fontSize: 13, padding: '9px 8px', borderBottom: '1px solid #e2e8f0', verticalAlign: 'top' }
@@ -254,33 +252,6 @@ function PackingSlip({ order, items, notes, sentByKey, oosByKey, company, from, 
       {anyOos && (
         <div style={{ marginTop: anySent ? 8 : 16, padding: '8px 12px', borderRadius: 8, background: '#fff7ed', border: '1px solid #fed7aa', color: '#c2410c', fontSize: 12, fontWeight: 700 }}>
           ⚠ Out of stock — items marked OUT OF STOCK below cannot be fulfilled yet.
-        </div>
-      )}
-
-      {/* Heads-up: the customer's note and the team's notes, as the order's
-          Heads-up shows them, above the items so the packer reads them first.
-          Its border and colours print even when background printing is off. */}
-      {headsUpCount > 0 && (
-        <div style={{ marginTop: 16, padding: '10px 12px 12px', borderRadius: 10, background: '#fffbeb', border: '2px solid #f59e0b', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact', breakInside: 'avoid' } as React.CSSProperties}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ width: 24, height: 24, borderRadius: 7, background: '#f59e0b', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }} aria-hidden>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg>
-            </span>
-            <span style={{ fontSize: 14, fontWeight: 800, color: '#0f172a' }}>Heads-up</span>
-            <span style={{ fontSize: 12, fontWeight: 700, color: '#b45309' }}>{headsUpCount} note{headsUpCount === 1 ? '' : 's'}</span>
-          </div>
-          {customerNote && (
-            <div style={{ marginTop: 8, padding: '8px 10px', background: '#fff', border: '1px solid #fde68a', borderRadius: 8 }}>
-              <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#b45309', fontWeight: 800 }}>Customer note</div>
-              <div style={{ marginTop: 3, fontSize: 13, lineHeight: 1.45, color: '#0f172a', whiteSpace: 'pre-wrap' }}>{customerNote}</div>
-            </div>
-          )}
-          {internalNotes.map((n: any) => (
-            <div key={n.id} style={{ marginTop: 8, padding: '8px 10px', background: '#fff', border: '1px solid #fde68a', borderRadius: 8 }}>
-              <div style={{ fontSize: 13, lineHeight: 1.45, color: '#0f172a', whiteSpace: 'pre-wrap' }}>{n.body}</div>
-              <div style={{ marginTop: 3, fontSize: 10.5, color: '#92400e' }}>{n.author_name || 'Staff'}{n.created_at ? ` · ${new Date(n.created_at).toLocaleDateString('en-AU')}` : ''}</div>
-            </div>
-          ))}
         </div>
       )}
 
@@ -356,6 +327,38 @@ function PackingSlip({ order, items, notes, sentByKey, oosByKey, company, from, 
           </tbody>
         </table>
       </div>
+
+      {/* Notes — customer note (from checkout) + internal notes */}
+      {(customerNote || internalNotes.length > 0) && (
+        <div style={{ display: 'flex', gap: 24, marginTop: 20 }}>
+          {customerNote && (
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b', fontWeight: 700 }}>Customer Note</div>
+              <div style={{ marginTop: 6, fontSize: 12.5, lineHeight: 1.5, color: '#0f172a', padding: '8px 10px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, whiteSpace: 'pre-wrap' }}>{customerNote}</div>
+            </div>
+          )}
+          {internalNotes.length > 0 && (
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b', fontWeight: 700 }}>Internal Notes</div>
+              {/* Highlighted like the order's Heads-up; the colours print even
+                  with background printing off. */}
+              <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6, padding: 8, background: '#fffbeb', border: '2px solid #f59e0b', borderRadius: 10, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact', breakInside: 'avoid' } as React.CSSProperties}>
+                {internalNotes.map((n: any) => (
+                  <div key={n.id} style={{ display: 'flex', gap: 8, fontSize: 12, lineHeight: 1.45, color: '#0f172a', padding: '7px 10px', background: '#fff', border: '1px solid #fde68a', borderRadius: 8 }}>
+                    <span style={{ width: 20, height: 20, borderRadius: 6, background: '#f59e0b', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }} aria-hidden>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg>
+                    </span>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ whiteSpace: 'pre-wrap' }}>{n.body}</div>
+                      <div style={{ marginTop: 3, fontSize: 10, color: '#92400e' }}>{n.author_name || 'Staff'}{n.created_at ? ` · ${new Date(n.created_at).toLocaleDateString('en-AU')}` : ''}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <div style={{ marginTop: 26, textAlign: 'center', fontSize: 11.5, color: '#94a3b8' }}>
         Thank you for your order{company?.website ? ` · ${String(company.website).replace(/^https?:\/\//, '')}` : ''}
