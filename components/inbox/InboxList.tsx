@@ -320,6 +320,10 @@ export default function InboxList() {
                 processing: { label: 'Order placed', fg: '#16a34a' },
               }
               source = ORDER_BADGE[os] || { label: 'Order placed', fg: '#16a34a' }
+            } else if (ch === 'prexty') {
+              // Started by a sale on Prexty's register (or its texted receipt):
+              // not a website enquiry.
+              source = { label: 'In-store sale', fg: '#16a34a' }
             } else {
               source = { label: 'Live Chat Enquiry', fg: '#7c3aed' }
             }
@@ -390,7 +394,7 @@ export default function InboxList() {
                   {av
                     ? <img src={av} alt="" referrerPolicy="no-referrer" onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none' }} />
                     : <span aria-hidden>{String(displayName).replace(/^[^A-Za-z0-9]+/, '').charAt(0).toUpperCase() || '#'}</span>}
-                  <span className="ilc-ch" title={CHANNEL_BADGE[ch]?.label || 'Website'}><BrandLogo brand={chBrand} size={18} radius={9} /></span>
+                  <span className="ilc-ch" title={CHANNEL_BADGE[ch]?.label || (ch === 'prexty' ? 'Prexty' : 'Website')}>{ch === 'prexty' ? <PrextyMark size={18} title="Prexty" /> : <BrandLogo brand={chBrand} size={18} radius={9} />}</span>
                   {unread && <span className="ilc-new" aria-hidden />}
                 </span>
                 {hasTags && <span className="ilc-line" aria-hidden />}

@@ -154,6 +154,8 @@ export default function ThreadMessages() {
             facebook: 'Messenger Enquiry', messenger: 'Messenger Enquiry',
             whatsapp: 'WhatsApp Enquiry', phone: 'Phone Call',
             colvy: 'message in the Colvy app',
+            // Started by a sale on Prexty's register, not the website.
+            prexty: 'In-store Sale',
           }
           const subj = (selected.subject || '').toLowerCase()
           // Order threads carry the customer's NAME as the subject once a

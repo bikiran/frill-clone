@@ -327,6 +327,8 @@ export async function POST(req: NextRequest) {
         contact_id: contact?.id || null, status: 'open',
         is_unread: true, unread_count: 1,
         last_message: content.slice(0, 200), last_message_at: new Date().toISOString(),
+        // The inbox reads the sale's status off the thread ("Order completed"), as for WooCommerce's copies.
+        ...(isSale ? { order_status: status } : {}),
         ...(isSale && convPhone ? { sms_number: convPhone, sms_enabled: true } : {}),
         ...(shopLoc ? { assigned_location_id: shopLoc, assigned_auto: true } : {}),
       }).select().maybeSingle()
@@ -380,6 +382,7 @@ export async function POST(req: NextRequest) {
       await db.from('conversations').update({
         last_message: content.slice(0, 200), last_message_at: new Date().toISOString(),
         ...(reopen ? { status: 'open' } : {}),
+        order_status: status,
         ...(convPhone && !conv.sms_number ? { sms_number: convPhone, sms_enabled: true } : {}),
       }).eq('id', conv.id)
     }
