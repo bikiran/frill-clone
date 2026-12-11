@@ -67,6 +67,41 @@ async function putPolicy(db: any, row: { company_id: string; role_key: string | 
   }
 }
 
+// ── Tasks: what the agents may do when a person needs to follow up ─────────
+// One setting for every agent, kept as a role-less policy row on create_task:
+//   auto: they create tasks on their own (each agent's daily limit, and at
+//         most 2 a conversation and 25 a day; past that they wait in Needs you)
+//   ask:  a task an agent wants waits in Needs you for a person (the default:
+//         no row, and every role's create_task defaults to prepare)
+//   off:  they never create tasks; they hand the conversation to a person
+// Not covered: a message the phone agent takes always becomes a task.
+export type TaskMode = 'auto' | 'ask' | 'off'
+export const DEFAULT_TASK_MODE: TaskMode = 'ask'
+const TASK_AUTONOMY: Record<TaskMode, string> = { auto: 'act_within_limits', ask: 'prepare', off: 'off' }
+
+/** The Tasks setting from a business's policy rows (loadPolicies). */
+export function taskModeFrom(policies: { role_key: string | null; action_key: string; autonomy: string }[]): TaskMode {
+  const row = (policies || []).find(p => p.role_key == null && p.action_key === 'create_task')
+  if (!row) return DEFAULT_TASK_MODE
+  return row.autonomy === 'act_within_limits' || row.autonomy === 'autonomous' ? 'auto' : row.autonomy === 'off' ? 'off' : 'ask'
+}
+
+export async function getTaskMode(db: any, companyId: string): Promise<TaskMode> {
+  try {
+    const { data } = await db.from('agent_policies').select('role_key, action_key, autonomy').eq('company_id', companyId).eq('action_key', 'create_task').is('role_key', null).limit(1)
+    return taskModeFrom(data || [])
+  } catch { return DEFAULT_TASK_MODE }
+}
+
+export async function setTaskMode(db: any, companyId: string, raw: any, userId: string | null): Promise<TaskMode> {
+  const mode: TaskMode = raw === 'auto' || raw === 'off' ? raw : 'ask'
+  await putPolicy(db, { company_id: companyId, role_key: null, action_key: 'create_task', autonomy: TASK_AUTONOMY[mode], limits: {}, updated_by: userId })
+  // One setting for every agent: a setting for one agent would win over it.
+  const { error } = await db.from('agent_policies').delete().eq('company_id', companyId).eq('action_key', 'create_task').not('role_key', 'is', null)
+  if (error) throw error
+  return mode
+}
+
 export async function setPaused(db: any, companyId: string, paused: boolean, user: { id: string | null; name: string | null }) {
   if (paused) {
     const at = new Date().toISOString()

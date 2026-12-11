@@ -29,13 +29,16 @@ const SUPPORT: RoleDef = {
     'End every run with finish.',
   ].join('\n'),
   customerFacing: true,
+  // A task waits in Needs you unless the business lets agents create them on
+  // their own (the AI agents page's Tasks setting, lib/agent/pilot taskMode);
+  // the limits here apply then.
   actions: ['get_conversation', 'get_contact', 'find_customer_orders', 'check_order_status', 'get_business_hours', 'ask_knowledge', 'check_stock', 'add_to_waitlist', 'create_task', 'send_message', 'escalate_to_human', 'finish'],
   defaultAutonomy: {
     send_message: { autonomy: 'prepare' },                  // the business can let it reply on its own (pilot.ts)
     // Inside Colvy (the text only goes when it's back). Only on its own for a verified customer:
     // anyone else (e.g. a website chat linked from typed details) waits for a person.
     add_to_waitlist: { autonomy: 'act_within_limits', limits: { max_per_day: 30, require_verified_customer: true } },
-    create_task: { autonomy: 'act_within_limits', limits: { max_per_day: 50 } },
+    create_task: { autonomy: 'prepare', limits: { max_per_day: 50 } },
     escalate_to_human: { autonomy: 'autonomous' },
   },
   modelTier: 'smart',
@@ -61,7 +64,7 @@ const REPUTATION: RoleDef = {
   defaultAutonomy: {
     reply_to_review: { autonomy: 'prepare' },              // the business can let 4–5★ thank-yous go out on their own
     reply_to_comment: { autonomy: 'prepare' },             // …and friendly comments
-    create_task: { autonomy: 'act_within_limits', limits: { max_per_day: 30 } },
+    create_task: { autonomy: 'prepare', limits: { max_per_day: 30 } },
     escalate_to_human: { autonomy: 'autonomous' },
   },
   modelTier: 'smart',
@@ -97,7 +100,7 @@ const RECEPTION: RoleDef = {
   defaultAutonomy: {
     send_message: { autonomy: 'prepare' },
     booking_link: { autonomy: 'autonomous' },
-    create_task: { autonomy: 'act_within_limits', limits: { max_per_day: 30 } },
+    create_task: { autonomy: 'prepare', limits: { max_per_day: 30 } },
     escalate_to_human: { autonomy: 'autonomous' },
   },
   modelTier: 'smart',
@@ -124,7 +127,7 @@ const SALES: RoleDef = {
     send_cart_followup: { autonomy: 'prepare' },              // the business can let it send on its own
     send_sales_followup: { autonomy: 'prepare' },             // …and quote / lead follow-ups
     add_to_waitlist: { autonomy: 'act_within_limits', limits: { max_per_day: 20, require_verified_customer: true } },
-    create_task: { autonomy: 'act_within_limits', limits: { max_per_day: 20 } },
+    create_task: { autonomy: 'prepare', limits: { max_per_day: 20 } },
     escalate_to_human: { autonomy: 'autonomous' },
   },
   modelTier: 'smart',
@@ -155,7 +158,7 @@ const OPERATIONS: RoleDef = {
   customerFacing: false,   // works for the team; staff lookups are fine
   actions: ['get_exception', 'check_order_tracking', 'check_stock', 'get_order', 'search_tasks', 'ask_knowledge', 'create_task', 'send_order_update', 'escalate_to_human', 'finish'],
   defaultAutonomy: {
-    create_task: { autonomy: 'act_within_limits', limits: { max_per_day: 40 } },
+    create_task: { autonomy: 'prepare', limits: { max_per_day: 40 } },
     send_order_update: { autonomy: 'prepare' },              // the business can let it send on its own
     escalate_to_human: { autonomy: 'autonomous' },
   },

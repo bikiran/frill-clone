@@ -45,7 +45,7 @@ type ReviewAuto = { enabled: boolean; min_rating: number; max_per_day: number }
 type AutoSend = { enabled: boolean; topics: string[]; max_per_day: number; max_per_conversation_per_hour: number; require_verified_customer: boolean }
 type Settings = {
   pause: { paused: boolean; byName?: string | null; at?: string | null; platform?: boolean }
-  autoSend: AutoSend; receptionAuto?: AutoSend; reviewAuto?: ReviewAuto; commentAuto?: CommentAuto; salesAuto?: SalesAuto; salesFollowup?: SalesFollowup; opsAuto?: DailyAuto; channels?: string[]; faces?: AgentFaces; channelOptions?: { key: string; label: string }[]; sentToday: number; waiting: number; topics: { key: string; label: string }[]
+  autoSend: AutoSend; receptionAuto?: AutoSend; reviewAuto?: ReviewAuto; commentAuto?: CommentAuto; salesAuto?: SalesAuto; salesFollowup?: SalesFollowup; opsAuto?: DailyAuto; channels?: string[]; faces?: AgentFaces; taskMode?: TaskMode; channelOptions?: { key: string; label: string }[]; sentToday: number; waiting: number; topics: { key: string; label: string }[]
 }
 type Waiting = Suggestion & { run?: any; conversation?: { id: string; channel: string | null; customer: string | null } | null }
 const TOPIC_SHORT: Record<string, string> = { opening_hours: 'opening hours', order_status: 'order status (when tracking looks normal)', stock: 'stock', store_info: 'things your knowledge covers' }
@@ -456,6 +456,7 @@ export default function AgentsPage() {
               )
             })}
           </div>
+          {settings?.taskMode && <TaskModePicker value={settings.taskMode} saving={savingSettings} onSave={m => saveSettings({ taskMode: m })} />}
         </section>
 
         {/* What needs a person right now (Phase 10) */}
@@ -823,6 +824,34 @@ const OPS_AUTO_COPY: DailyAutoCopy = {
 
 // Where Support and Reception answer. Saved straight away; turning on email,
 // Meta or WhatsApp asks first, since it puts the agents in front of more customers.
+// What the agents do when a person needs to follow something up (lib/agent/pilot
+// taskMode), for every agent at once. Ask first unless the business chose.
+type TaskMode = 'auto' | 'ask' | 'off'
+const TASK_MODES: { key: TaskMode; label: string; note: string }[] = [
+  { key: 'auto', label: 'Create on their own', note: 'Agents add a task for your team when a person needs to follow something up, up to 2 a conversation and 25 a day. Past that, they wait in Needs you.' },
+  { key: 'ask', label: 'Ask first', note: 'A task an agent wants waits in Needs you until someone approves it.' },
+  { key: 'off', label: 'Off', note: 'Agents never create tasks. When a person needs to do something, they hand the conversation to your team.' },
+]
+function TaskModePicker({ value, saving, onSave }: { value: TaskMode; saving: boolean; onSave: (v: TaskMode) => Promise<boolean> }) {
+  const cur = TASK_MODES.find(m => m.key === value) || TASK_MODES[1]
+  return (
+    <div className="ag-auto">
+      <p className="ag-label" style={{ marginTop: 0 }}>Tasks</p>
+      <div className="ag-topics" role="radiogroup" aria-label="Whether the agents create tasks">
+        {TASK_MODES.map(m => {
+          const on = m.key === value
+          return (
+            <button key={m.key} type="button" role="radio" aria-checked={on} className={`ag-topic ${on ? 'on' : ''}`} onClick={() => { if (!on) onSave(m.key) }} disabled={saving}>
+              <span className="ag-tick">{on && I.check}</span>{m.label}
+            </button>
+          )
+        })}
+      </div>
+      <p className="ag-step-dec" style={{ marginTop: 8 }}>{cur.note} A message the phone agent takes always becomes a task.</p>
+    </div>
+  )
+}
+
 function ChannelPicker({ value, options, saving, onSave }: { value: string[]; options: { key: string; label: string }[]; saving: boolean; onSave: (v: string[]) => Promise<boolean> }) {
   const toggle = async (k: string) => {
     const on = value.includes(k)
