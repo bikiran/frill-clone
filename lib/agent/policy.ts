@@ -29,7 +29,8 @@ function tenantPolicy(policies: PolicyRow[], role: RoleDef, action: ActionDef): 
   const exact = policies.find(p => p.role_key === role.key && p.action_key === action.key)
   if (exact) return { autonomy: exact.autonomy, limits: exact.limits || {}, policyId: exact.id, source: `your ${role.name} setting for ${action.key}` }
   const any = policies.find(p => p.role_key == null && p.action_key === action.key)
-  if (any) return { autonomy: any.autonomy, limits: any.limits || {}, policyId: any.id, source: `your setting for ${action.key}` }
+  // A setting for every agent (the Tasks setting) keeps each agent's own limits unless it sets some.
+  if (any) return { autonomy: any.autonomy, limits: any.limits && Object.keys(any.limits).length ? any.limits : (role.defaultAutonomy[action.key]?.limits || {}), policyId: any.id, source: `your setting for ${action.key}` }
   const def = role.defaultAutonomy[action.key]
   if (def) return { autonomy: def.autonomy, limits: def.limits || {}, policyId: null, source: `the ${role.name} default` }
   // Reads are always fine for a role that lists them; anything else defaults
@@ -73,6 +74,10 @@ export async function decide(
   }
 
   const tenant = tenantPolicy(policies, role, action)
+  // Tasks switched off on the AI agents page (the engine doesn't offer create_task then; this is the backstop).
+  if (action.key === 'create_task' && tenant.autonomy === 'off') {
+    return { verdict: 'denied', autonomy: 'off', reason: 'Tasks are switched off for this business. If a person needs to do something, escalate_to_human and say what.', policyId: tenant.policyId }
+  }
   let level = minAutonomy(action.maxAutonomy, tenant.autonomy)
   let reason = level === tenant.autonomy
     ? `Allowed level “${level}” from ${tenant.source}.`
