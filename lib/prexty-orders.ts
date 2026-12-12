@@ -10,7 +10,8 @@
 //   3. the shared order automation (lib/order-automation): the customer and
 //      their conversation, the order's line in it, one alert for the team, and
 //      the Order Automation message for the status (thank you, dispatched or
-//      collected, cancelled, refunded), with its throttles and opt-outs.
+//      collected, cancelled, refunded), with its throttles and opt-outs, and
+//      the step messages for `stage` (ready for collection, delivered).
 //
 // Prexty's statuses arrive already in WooCommerce's words (processing,
 // on-hold, completed, cancelled, failed, refunded); `prexty` carries Prexty's
@@ -52,6 +53,10 @@ export function toNormalOrder(body: any): NormalOrder | null {
     isPos: false,
     shippingMethod: str(body?.shipping_method, 120) || (body?.fulfilment === 'collection' ? 'Click & Collect' : 'Delivery'),
     createdAt: str(body?.created_at, 40) || null,
+    // Prexty's step (ready for collection, out for delivery, delivered,
+    // collected) for the step messages, and the store it's collected from.
+    stage: (['ready_for_collection', 'out_for_delivery', 'delivered', 'collected'] as const).find(k => k === str(body?.stage, 30)) || null,
+    storeName: body?.fulfilment === 'collection' ? (str(body?.collection_outlet, 120) || null) : null,
     // A tracking link the team typed in Prexty goes out with "dispatched".
     tracking: tracking ? [{ carrier: null, number: httpUrl(tracking) ? null : tracking, url: httpUrl(tracking.match(/https?:\/\/\S+/)?.[0]) }] : null,
   }

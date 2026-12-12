@@ -18,11 +18,14 @@ const STATUSES: { key: string; label: string; hint: string; default: string }[] 
   { key: 'tracking_update', label: 'Tracking added later (Shopify)', hint: 'Sent once when tracking is added in Shopify after the “tracking not sent yet” message went out. {tracking} is the tracking link.', default: DEFAULT_ORDER_MESSAGES['tracking_update'] },
   { key: 'completed_pickup', label: 'Completed: picked up', hint: 'Sent when a click & collect order is marked completed (collected). In-store POS sales never get a message.', default: DEFAULT_ORDER_MESSAGES['completed_pickup'] },
   { key: 'on-hold', label: 'On hold', hint: 'Use {name} and #{order}. Sent when an order goes on hold.', default: DEFAULT_ORDER_MESSAGES['on-hold'] },
+  { key: 'ready_for_collection', label: 'Ready for collection (Prexty)', hint: 'Sent once when a click & collect order from your Prexty online store is marked ready. {store} is the store they collect from.', default: DEFAULT_ORDER_MESSAGES['ready_for_collection'] },
+  { key: 'delivered', label: 'Delivered (Prexty)', hint: 'Sent once when a delivery order from your Prexty online store is marked delivered. If it was never marked dispatched, this goes instead of the shipped message.', default: DEFAULT_ORDER_MESSAGES['delivered'] },
 ]
 
 // What a customer would see, with sample order details.
 const preview = (t: string, business: string) => t
   .replace(/\{business\}/g, business || 'Your business')
+  .replace(/\{store\}/g, 'Somerton')
   .replace(/\{full_name\}/g, 'Cassandra Scofield')
   .replace(/\{name\}/g, 'Cassandra')
   .replace(/\{order\}/g, '124434')
@@ -116,7 +119,7 @@ export default function OrderAutomationSettings() {
         <>
           <div className="st-sec">
             <h2 style={S.h2}>Messages per status</h2>
-            <p style={{ ...S.hint, marginBottom: 14 }}>Placeholders: <code>{'{business}'}</code>, <code>{'{name}'}</code> (first name), <code>{'{full_name}'}</code>, <code>{'{order}'}</code>, <code>{'{amount}'}</code> (refund), <code>{'{total}'}</code>, <code>{'{tracking}'}</code> (the tracking link, from Shopify). Leave a field blank to send nothing for that status.</p>
+            <p style={{ ...S.hint, marginBottom: 14 }}>Placeholders: <code>{'{business}'}</code>, <code>{'{name}'}</code> (first name), <code>{'{full_name}'}</code>, <code>{'{order}'}</code>, <code>{'{amount}'}</code> (refund), <code>{'{total}'}</code>, <code>{'{tracking}'}</code> (the tracking link, from Shopify), <code>{'{store}'}</code> (the store a Prexty order is collected from). Leave a field blank to send nothing for that status.</p>
             {STATUSES.map(st => (
               <div key={st.key} style={{ marginBottom: 16 }}>
                 <label style={S.label}>{st.label}</label>
