@@ -61,10 +61,12 @@ const ids = (list: (number | string)[]) => Array.from(new Set(list.map(Number).f
 const searchWords = (q: string) => String(q || '').split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).join(' ').slice(0, 120)
 export const searchPrexty = (integ: PrextyIntegration, q: string, fetcher?: typeof fetch) =>
   searchWords(q) ? ask(integ, { search: searchWords(q), paginate: '30' }, fetcher) : Promise.resolve([] as PrextyRow[])
-export const prextyByIds = (integ: PrextyIntegration, list: (number | string)[], fetcher?: typeof fetch) =>
-  ids(list).length ? ask(integ, { ids: ids(list).join(','), paginate: '100' }, fetcher) : Promise.resolve([] as PrextyRow[])
-export const prextyByProduct = (integ: PrextyIntegration, list: (number | string)[], fetcher?: typeof fetch) =>
-  ids(list).length ? ask(integ, { product_ids: ids(list).join(','), paginate: '100' }, fetcher) : Promise.resolve([] as PrextyRow[])
+// Only what was asked for: a Prexty from before these filters answers with every product.
+const only = (rows: PrextyRow[] | null, keep: (r: PrextyRow) => boolean) => (rows ? rows.filter(keep) : null)
+export const prextyByIds = async (integ: PrextyIntegration, list: (number | string)[], fetcher?: typeof fetch) =>
+  ids(list).length ? only(await ask(integ, { ids: ids(list).join(','), paginate: '100' }, fetcher), r => ids(list).includes(Number(r.id))) : [] as PrextyRow[]
+export const prextyByProduct = async (integ: PrextyIntegration, list: (number | string)[], fetcher?: typeof fetch) =>
+  ids(list).length ? only(await ask(integ, { product_ids: ids(list).join(','), paginate: '100' }, fetcher), r => ids(list).includes(Number(r.product_id))) : [] as PrextyRow[]
 export const prextyBySku = (integ: PrextyIntegration, sku: string, fetcher?: typeof fetch) =>
   ask(integ, { sku: String(sku).trim().slice(0, 80), paginate: '30' }, fetcher)
 
@@ -100,20 +102,26 @@ export function groupProducts(rows: PrextyRow[]): PrextyProduct[] {
   return Array.from(by.values())
 }
 
-/** "Starts with what you typed" first, then every word, then any (as the other catalogues rank). */
+/**
+ * "Starts with what you typed" first, then every word, then any (as the other
+ * catalogues rank). A product none of the words appear in is left out (a
+ * Prexty from before search= answers with every product).
+ */
 export function rankProducts(products: PrextyProduct[], query: string, limit = 8): PrextyProduct[] {
   const ql = String(query || '').toLowerCase().trim()
-  const terms = ql.split(/\s+/).filter(Boolean)
+  const terms = ql.split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w))
   const score = (p: PrextyProduct) => {
     const name = p.name.toLowerCase()
+    const text = [name, ...p.options.flatMap(o => [String(o.sku || ''), String(o.variant || '')])].join(' ').toLowerCase()
     if (p.options.some(o => String(o.sku || '').toLowerCase() === ql)) return 0
     if (name === ql) return 1
     if (name.startsWith(ql)) return 2
     if (name.includes(ql)) return 3
-    const hit = terms.filter(t => name.includes(t)).length
+    const hit = terms.filter(t => text.includes(t)).length
+    if (!hit) return null
     return hit === terms.length ? 5 : 6 + (terms.length - hit)
   }
-  return products.map((p, i) => ({ p, s: score(p), i })).sort((a, b) => (a.s - b.s) || (a.i - b.i)).slice(0, limit).map(x => x.p)
+  return products.map((p, i) => ({ p, s: score(p), i })).filter(x => x.s != null).sort((a, b) => ((a.s as number) - (b.s as number)) || (a.i - b.i)).slice(0, limit).map(x => x.p)
 }
 
 /**

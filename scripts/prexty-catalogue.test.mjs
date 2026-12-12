@@ -151,6 +151,7 @@ const CATALOGUE = [
 ]
 let prextyCalls = []
 let prextyDown = false
+let oldPrexty = false   // a Prexty from before search=, ids= and product_ids=: every product
 const before = globalThis.fetch
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(String(url instanceof Request ? url.url : url))
@@ -160,6 +161,10 @@ globalThis.fetch = async (url, init = {}) => {
     if (new Headers(init.headers || {}).get('x-prexty') !== 'key-test') return new Response('{}', { status: 401 })
     const p = u.searchParams
     let rows = CATALOGUE
+    if (oldPrexty) {
+      const data = rows.map(({ code, variant, track_inventory, url, ...r }) => r)
+      return new Response(JSON.stringify({ remark: 'product', status: 'success', data: { products: { data, total: data.length } } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
     if (p.get('search')) {
       const words = p.get('search').toLowerCase().split(/\s+/).filter(Boolean)
       rows = rows.filter(r => words.every(w => [r.name, r.sku, r.code, r.variant].some(f => String(f).toLowerCase().includes(w))))
@@ -177,7 +182,7 @@ const CO = '11111111-1111-4111-8111-111111111111'
 const OWNER = '22222222-2222-4222-8222-222222222222'
 let emails = []
 const fresh = (connected = true) => {
-  seq = 0; prextyCalls = []; prextyDown = false
+  seq = 0; prextyCalls = []; prextyDown = false; oldPrexty = false
   tables = {
     companies: [{ id: CO, name: 'Pet Supply Test', slug: 'petsupplytest', owner_id: OWNER }],
     prexty_integrations: connected ? [{ company_id: CO, api_key: 'key-test', base_url: SHOP, is_active: true, webhook_token: 'tok' }] : [],
@@ -263,6 +268,16 @@ console.log('add_to_waitlist (agents and Colvy AI)')
   prextyDown = true
   const fallback = await resolveWaitlistProduct(db, CO, { name: 'Tamasaba Sakura' })
   ok(!fallback.ok && fallback.reason === 'no_match', 'Prexty down: the other catalogues answer (none here)', fallback)
+}
+
+console.log('A Prexty not updated yet')
+{
+  fresh()
+  oldPrexty = true
+  const r = await picker('tamasaba')
+  ok(r.products.length === 1 && r.products[0].name === 'Tamasaba Sakura', 'its whole catalogue comes back, but only what was searched for is shown', r.products.map(p => p.name))
+  const byKey = await resolveWaitlistProduct(db, CO, { productId: 'prexty:202', name: 'Discus' })
+  ok(byKey.ok && byKey.product.prextyVariantId === 202, 'an option by id is that option, not the first product', byKey)
 }
 
 console.log('Linking waiting customers to Prexty')
