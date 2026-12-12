@@ -34,6 +34,24 @@ export default function PrextyIntegration() {
   const [shopDraft, setShopDraft] = useState<Record<string, string>>({})
   const [shopBusy, setShopBusy] = useState(false)
   const [shopMsg, setShopMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  // Waiting customers linked to the old store's products → Prexty's (lib/prexty-relink).
+  const [relinkBusy, setRelinkBusy] = useState(false)
+  const [relinkMsg, setRelinkMsg] = useState<{ ok: boolean; text: string; unmatched?: string[] } | null>(null)
+  const relinkWaitlists = async () => {
+    setRelinkBusy(true); setRelinkMsg(null)
+    try {
+      const res = await authFetch('/api/prexty/relink-waitlist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ companyId }) })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok || !d.ok) { setRelinkMsg({ ok: false, text: d.error || 'Couldn’t link them. Try again.' }); return }
+      const left = d.remaining ? ` ${d.remaining} more to go: press it again.` : ''
+      const none = !d.linked && !d.unmatched?.length
+      setRelinkMsg({
+        ok: true,
+        text: none ? 'Everyone waiting is already linked to a Prexty product.' : `Linked ${d.linked} waiting customer${d.linked === 1 ? '' : 's'} to Prexty products.${d.unmatched?.length ? ` ${d.unmatched.length} couldn’t be matched: press Notify now on the Waitlists page when those arrive.` : ''}${left}`,
+        unmatched: (d.unmatched || []).map((u: any) => u.item).filter(Boolean),
+      })
+    } catch { setRelinkMsg({ ok: false, text: 'Couldn’t link them. Try again.' }) } finally { setRelinkBusy(false) }
+  }
   const loadShops = async (cid: string) => {
     try {
       const d = await (await authFetch(`/api/prexty/outlets?companyId=${cid}`)).json()
@@ -308,6 +326,20 @@ export default function PrextyIntegration() {
                 </p>
               </div>
             )}
+          </Card>
+        )}
+
+        {integration && (
+          <Card icon="bell" title="Waitlists"
+            sub={<>Colvy now finds products, stock and pictures in Prexty. Customers who joined a waitlist for a product of your old store (WooCommerce) are linked to that product in Prexty here, so they get their text automatically when Prexty restocks it.</>}>
+            <div className="flex items-center gap-3 flex-wrap">
+              <button type="button" onClick={relinkWaitlists} disabled={relinkBusy} {...btn('primary')}>{relinkBusy ? 'Linking…' : 'Link waitlists to Prexty'}</button>
+              {relinkMsg && <span className="text-xs" style={{ color: relinkMsg.ok ? '#15803d' : '#b42318' }}>{relinkMsg.text}</span>}
+            </div>
+            {relinkMsg?.unmatched?.length ? (
+              <p className="text-xs" style={{ color: 'var(--slate)', margin: '10px 0 0' }}>Not matched: {Array.from(new Set(relinkMsg.unmatched)).slice(0, 12).join(', ')}{relinkMsg.unmatched.length > 12 ? '…' : ''}</p>
+            ) : null}
+            <p className="text-xs" style={{ color: 'var(--slate)', margin: '10px 0 0' }}>Matched by the product&rsquo;s SKU, or by its exact name. Nobody is messaged.</p>
           </Card>
         )}
         </div>

@@ -22,12 +22,16 @@ import { textOptOut } from '@/lib/sms-consent'
 import { WooCommerceService } from '@/lib/woocommerce-service'
 import { phoneKey, toE164, emailKey } from '@/lib/phone'
 import { waitlistEntryHref } from '@/lib/waitlist-ai'
+import { prextyIntegration, searchPrexty, prextyByIds, prextyByProduct, groupProducts, rankProducts, parsePrextyKey, optionKey, productKey, rowLabel, optionName, rowImage, rowPrice, rowInStock, rowQty, type PrextyRow } from '@/lib/prexty-catalogue'
 
 export type WaitlistProduct = {
-  source: 'woocommerce' | 'shopify'
+  source: 'woocommerce' | 'shopify' | 'prexty'
   wooProductId: number | null
   shopifyProductId: number | null
   shopifyVariantId: number | null
+  // A Prexty product and option (null: any option); its restocks find them (lib/prexty-store).
+  prextyProductId?: number | null
+  prextyVariantId?: number | null
   name: string
   image: string | null
   url: string | null
@@ -198,6 +202,11 @@ export async function catalogueMatches(db: any, companyId: string, asked: string
 export async function resolveWaitlistProduct(db: any, companyId: string, q: { productId?: any; variantId?: any; name?: any }): Promise<ResolveResult> {
   // "shopify:<product>[:<variant>]" (as close matches list them), or a WooCommerce id.
   const rawId = String(q.productId ?? '').trim()
+  // Prexty connected: its live catalogue, unless a WooCommerce or Shopify id was given.
+  if (!rawId || parsePrextyKey(rawId)) {
+    const px = await prextyResolve(db, companyId, q)
+    if (px) return px
+  }
   const isShopify = /^shopify/i.test(rawId)
   const [idPart, variantPart] = rawId.replace(/^(woo|shopify)[:#-]?/i, '').split(':')
   const id = num(idPart)
@@ -236,6 +245,71 @@ export async function resolveWaitlistProduct(db: any, companyId: string, q: { pr
     }
   }
   return { ok: false, reason: id ? 'not_found' : 'no_match', matches }
+}
+
+// ── Prexty (lib/prexty-catalogue) ────────────────────────────────────────────
+
+function prextyProduct(r: PrextyRow): WaitlistProduct {
+  return {
+    source: 'prexty', wooProductId: null, shopifyProductId: null, shopifyVariantId: null,
+    prextyProductId: r.product_id, prextyVariantId: r.id,
+    name: rowLabel(r), image: rowImage(r), url: r.url || null,
+    stockStatus: rowInStock(r) ? 'instock' : 'outofstock', stockQty: rowQty(r), price: rowPrice(r),
+  }
+}
+const prextyMatch = (r: PrextyRow): ProductMatch => ({ productId: optionKey(r), name: rowLabel(r), inStock: rowInStock(r), price: rowPrice(r) })
+
+/**
+ * The product a customer means, from Prexty: by key (prexty:<option> or
+ * prexty:p<product>, as check_stock and close matches give them) or by a name
+ * that is exactly one product's. Null when Prexty isn't connected or couldn't
+ * be asked: the other catalogues answer.
+ */
+async function prextyResolve(db: any, companyId: string, q: { productId?: any; variantId?: any; name?: any }): Promise<ResolveResult | null> {
+  const integ = await prextyIntegration(db, companyId)
+  if (!integ) return null
+  const key = parsePrextyKey(q.productId)
+  const variant = parsePrextyKey(q.variantId)?.optionId || num(q.variantId)
+  const name = String(q.name || '').trim()
+  const found = name ? await searchPrexty(integ, name) : []
+  if (found === null) return null
+  const groups = rankProducts(groupProducts(found), name, 5)
+  const matches: ProductMatch[] = groups.map(g => g.options.length === 1 && !optionName(g.options[0])
+    ? prextyMatch(g.options[0])
+    : { productId: productKey(g.productId), name: g.name, inStock: g.options.some(rowInStock), price: null })
+  // An option, or the product's options to choose from.
+  const settle = (rows: PrextyRow[], wanted: number | null): ResolveResult | null => {
+    if (!rows.length) return null
+    const pick = wanted ? rows.find(r => r.id === wanted) : rows.length === 1 ? rows[0] : null
+    if (pick) return { ok: true, product: prextyProduct(pick) }
+    return { ok: false, reason: 'needs_variation', product: rows[0].name, options: rows.slice(0, 15).map(prextyMatch), matches }
+  }
+  // An id that names something else than what was asked: don't trust it, ask.
+  const mismatch = (label: string) => {
+    const asked = words(name)
+    return asked.size > 0 && ![...words(label)].some(w => asked.has(w))
+  }
+  if (key?.optionId || (key?.productId && variant)) {
+    const rows = await prextyByIds(integ, [key.optionId || variant!])
+    if (rows === null) return null
+    const r = rows[0]
+    if (r && (!key.productId || r.product_id === key.productId)) {
+      return mismatch(rowLabel(r)) ? { ok: false, reason: 'mismatch', matches, idName: rowLabel(r) } : { ok: true, product: prextyProduct(r) }
+    }
+  } else if (key?.productId) {
+    const rows = await prextyByProduct(integ, [key.productId])
+    if (rows === null) return null
+    if (rows.length) return mismatch(rows[0].name) ? { ok: false, reason: 'mismatch', matches, idName: rows[0].name } : settle(rows, null)!
+  } else if (name) {
+    const exact = groups.filter(g => normName(g.name) === normName(name) || g.options.some(o => normName(rowLabel(o)) === normName(name)))
+    if (exact.length === 1) {
+      const g = exact[0]
+      const byLabel = g.options.find(o => normName(rowLabel(o)) === normName(name))
+      const r = settle(g.options, byLabel?.id || variant || null)
+      if (r) return r
+    }
+  }
+  return { ok: false, reason: key ? 'not_found' : 'no_match', matches }
 }
 
 /** The words for a product that couldn't be resolved — shared by the agents and Colvy AI. */
@@ -314,7 +388,8 @@ export async function waitlistRecipient(db: any, companyId: string, i: { contact
 /** Their open entry for this item, if they're already waiting. */
 async function findOpenEntry(db: any, companyId: string, product: WaitlistProduct, who: { contactId: string | null; phone: string | null; email: string | null }) {
   let q = db.from('stock_waitlist').select('*').eq('company_id', companyId).in('status', ['waiting', 'queued'])
-  if (product.wooProductId) q = q.eq('woo_product_id', product.wooProductId)
+  if (product.source === 'prexty') q = product.prextyVariantId ? q.eq('prexty_variant_id', product.prextyVariantId) : q.eq('prexty_product_id', product.prextyProductId).is('prexty_variant_id', null)
+  else if (product.wooProductId) q = q.eq('woo_product_id', product.wooProductId)
   else if (product.shopifyVariantId) q = q.eq('shopify_variant_id', product.shopifyVariantId)
   else q = q.eq('shopify_product_id', product.shopifyProductId).is('shopify_variant_id', null)
   const { data } = await q.limit(500)
@@ -343,6 +418,7 @@ export async function addToWaitlist(db: any, i: AddInput): Promise<AddResult> {
     company_id: companyId, contact_id: contactId, conversation_id: conversationId,
     woo_product_id: product.wooProductId,
     ...(product.shopifyProductId ? { shopify_product_id: product.shopifyProductId, shopify_variant_id: product.shopifyVariantId } : {}),
+    ...(product.prextyProductId ? { prexty_product_id: product.prextyProductId, prexty_variant_id: product.prextyVariantId || null } : {}),
     item_name: String(product.name).slice(0, 200), item_image: product.image, item_url: product.url,
     customer_name: r.name, phone: r.phone, email: r.email,
     note: i.note ? String(i.note).trim().slice(0, 500) || null : null,
@@ -354,6 +430,12 @@ export async function addToWaitlist(db: any, i: AddInput): Promise<AddResult> {
   if (res.error && /agent_run_id|added_by/.test(String(res.error.message || ''))) {
     const rest = { ...row }
     delete rest.agent_run_id; delete rest.added_by
+    res = await db.from('stock_waitlist').insert(rest).select('*').maybeSingle()
+  }
+  // Before the Prexty columns: still added, by name.
+  if (res.error && /prexty_/.test(String(res.error.message || ''))) {
+    const rest = { ...row }
+    delete rest.prexty_product_id; delete rest.prexty_variant_id
     res = await db.from('stock_waitlist').insert(rest).select('*').maybeSingle()
   }
   if (res.error) {

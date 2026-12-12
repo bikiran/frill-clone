@@ -35,6 +35,9 @@ export default function WaitlistAddModal({ companyId, onClose, onAdded, presetCo
   const [variations, setVariations] = useState<any[] | null>([])
   const [variation, setVariation] = useState<any | 'any' | null>(null)
   const [note, setNote] = useState('')
+  // Prexty connected: its products, live (app/api/prexty/products). false once it
+  // says it isn't connected or can't be asked, so the other stores answer.
+  const [fromPrexty, setFromPrexty] = useState<boolean | null>(null)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState('')
 
@@ -50,23 +53,35 @@ export default function WaitlistAddModal({ companyId, onClose, onAdded, presetCo
     return () => clearTimeout(t)
   }, [cq, contact, companyId])
 
-  // Product search (the synced WooCommerce or Shopify catalogue)
+  // Product search: Prexty's live catalogue when it's connected, else the
+  // synced WooCommerce or Shopify one.
   useEffect(() => {
     if (product || pq.trim().length < 2) { setProducts([]); return }
     const t = setTimeout(async () => {
+      const q = encodeURIComponent(pq.trim())
+      if (fromPrexty !== false) {
+        try {
+          const res = await authFetch(`/api/prexty/products?companyId=${companyId}&q=${q}`)
+          const d = await res.json()
+          if (res.ok && d.connected && d.available !== false) { setFromPrexty(true); setProducts((d.products || []).slice(0, 8)); return }
+          if (res.ok && !d.connected) setFromPrexty(false)
+        } catch { /* the other stores answer */ }
+      }
       try {
-        const res = await authFetch(`/api/orders/products?companyId=${companyId}&q=${encodeURIComponent(pq.trim())}`)
+        const res = await authFetch(`/api/orders/products?companyId=${companyId}&q=${q}`)
         const d = await res.json()
         setProducts((d.products || []).slice(0, 8))
       } catch { setProducts([]) }
     }, 300)
     return () => clearTimeout(t)
-  }, [pq, product, companyId])
+  }, [pq, product, companyId, fromPrexty])
 
   // Load the sizes/options when a variable product is picked.
   useEffect(() => {
     setVariation(null)
     if (!product?.has_variations) { setVariations([]); return }
+    // A Prexty product comes with its options and their stock.
+    if (product.source === 'prexty') { setVariations(Array.isArray(product.variations) ? product.variations : []); return }
     let alive = true
     setVariations(null)
     authFetch(`/api/orders/products?companyId=${companyId}&productId=${product.id}`)
@@ -93,7 +108,9 @@ export default function WaitlistAddModal({ companyId, onClose, onAdded, presetCo
         method: 'POST', headers: await authHeaders(),
         body: JSON.stringify({
           companyId, itemName,
-          ...(product?.source === 'shopify'
+          ...(product?.source === 'prexty'
+            ? { prextyProductId: product.prexty_product_id, prextyVariantId: picked ? picked.prexty_variant_id : product.prexty_variant_id || null }
+            : product?.source === 'shopify'
             ? { shopifyProductId: product.id, shopifyVariantId: picked?.id || null }
             : { wooProductId: picked?.id || product?.id || null }),
           itemImage: picked?.image || product?.image || null, itemUrl: product?.permalink || null,
@@ -167,7 +184,7 @@ export default function WaitlistAddModal({ companyId, onClose, onAdded, presetCo
               <b>{product.name}</b>
               {product.has_variations
                 ? <small>{variation && variation !== 'any' ? optionLabel(variation) : 'Has sizes, choose one below'}</small>
-                : <small className={product.stock_status === 'instock' ? 'ok' : 'out'}>{product.stock_status === 'instock' ? 'Currently in stock' : 'Out of stock'}</small>}
+                : <small className={product.stock_status === 'instock' ? 'ok' : 'out'}>{product.stock_status === 'instock' ? 'Currently in stock' : 'Out of stock'}{Array.isArray(product.stores) && product.stores.length ? ` · ${product.stores.map((s: any) => `${s.available > 0 ? s.available : 'none'} at ${s.store}`).join(', ')}` : ''}</small>}
             </div>
             <button type="button" className="wla-change" onClick={() => setProduct(null)}>Change</button>
           </div>
