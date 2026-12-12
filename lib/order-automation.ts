@@ -17,7 +17,7 @@ import { linkContactIdentity, linkedContacts } from '@/lib/identity'
 import { attributeOrderToLinks } from '@/lib/link-attribution'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
 import { claimEvent, claimOrderAnnouncement, orderAlertVerb, orderSeenBefore } from '@/lib/order-alerts'
-import { DEFAULT_ORDER_MESSAGES, isStaleOrderMessage, thanksTooLate, withCompletedFallbacks, isPickupMethod, completedKey, trackingAlreadySent, withReviewLine, reviewRequestsOn, withTracking, type Parcel } from '@/lib/order-messages'
+import { DEFAULT_ORDER_MESSAGES, STAGE_MESSAGE_KEYS, type OrderStage, isStaleOrderMessage, thanksTooLate, withCompletedFallbacks, isPickupMethod, completedKey, trackingAlreadySent, withReviewLine, reviewRequestsOn, withTracking, type Parcel } from '@/lib/order-messages'
 import { findCustomerGoogleReview } from '@/lib/review-match'
 import { logEnquiryReopened } from '@/lib/conversation-timeline'
 import { customerNoticeHeld } from '@/lib/order-notify'
@@ -45,6 +45,10 @@ export type NormalOrder = {
   createdAt: string | null
   chatConversationId?: string | null   // set when the order was created from a Colvy chat
   tracking?: Parcel[] | null           // the store's tracking for its shipments, newest first (Shopify)
+  // Where the order is beyond WooCommerce's words (Prexty: ready for collection,
+  // out for delivery, delivered, collected), and the store it's collected from.
+  stage?: OrderStage | null
+  storeName?: string | null
 }
 
 export type OrderAutomationHooks = {
@@ -266,6 +270,7 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
   // ── The customer message ──────────────────────────────────────────────────
   // Completed: shipped (tracking sent or not yet) or picked up.
   let sendTracking = false
+  let deliveredInsteadOfCompleted = false
   if (status === 'completed' && !seenEvent && !o.isPos) {
     let convIds: string[] = [conv.id]
     if (contact?.id) {
@@ -281,6 +286,9 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
     // details soon".
     sendTracking = !pickup && !trackingSent && !!o.tracking?.length
     template = messages[completedKey({ pickup, trackingSent: trackingSent || sendTracking })]
+    // Marked delivered without being dispatched first: the "Delivered" step
+    // message below goes instead of "dispatched" (one text, not two).
+    if (!pickup && o.stage === 'delivered') { template = ''; deliveredInsteadOfCompleted = true }
   }
   const isNewOrderStatus = THANKYOU.includes(status)
   let shouldSend = !seenEvent && !!template && (cfg.enabled || isNewOrderStatus)
@@ -407,6 +415,35 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
         await sendToCustomer(body, 'tracking_update', true)
       }
     } catch (e) { console.error('[order automation] tracking update failed', e) }
+  }
+
+  // ── Step messages: ready for collection, delivered ────────────────────────
+  // Once per (order, step), from stores that send a stage (Prexty). Like the
+  // other status messages they need the automation on; "Notify customer"
+  // unticked, STOP and sending hours apply as usual.
+  const stage = o.stage && (STAGE_MESSAGE_KEYS as readonly string[]).includes(o.stage) ? o.stage : null
+  const stageAllowed = stage === 'ready_for_collection' ? ['processing', 'on-hold', 'completed'].includes(status) : status === 'completed'
+  if (stage && stageAllowed && cfg.enabled && !o.isPos && !heldByTeam && !negativeButActuallyLive) {
+    try {
+      const tpl = String(messages[stage] || '').trim()
+      if (tpl && await claimEvent(db, companyId, dupeKey.order_id, `stage:${stage}`, { conversation_id: conv.id })) {
+        let body = tpl
+          .replace(/\{business\}/g, businessName)
+          .replace(/\{store\}/g, String(o.storeName || '').trim() || businessName)
+          .replace(/\{name\}/g, firstName)
+          .replace(/\{full_name\}/g, billingName || displayName)
+          .replace(/\{order\}/g, String(o.number))
+          .replace(/\{total\}/g, money(o.total))
+          .replace(/\{amount\}/g, money(o.total))
+          .replace(/\{tracking\}/g, '')
+        // The review reminder rides on the message that ends the order: here
+        // when "Delivered" went instead of the Completed message.
+        if (deliveredInsteadOfCompleted && cfg.review_url && !(await reviewRequestsOn(db, companyId)) && !(await findCustomerGoogleReview(db, companyId, contact?.id)).reviewed) {
+          body = withReviewLine(body, cfg.review_url)
+        }
+        await sendToCustomer(body, stage, false)
+      }
+    } catch (e) { console.error('[order automation] step message failed', e) }
   }
 
   // ── Attribution: what Colvy can defend ────────────────────────────────────

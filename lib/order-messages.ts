@@ -10,6 +10,12 @@
 // so it has three messages: shipped (tracking already sent), shipped with no
 // tracking sent yet, and picked up (click & collect). In-store POS sales never
 // get a message.
+//
+// Two step messages come from stores that report where an order is beyond
+// WooCommerce's words (Prexty's online store, `stage` on its order event):
+// ready_for_collection (a click & collect order is ready to pick up) and
+// delivered (a delivery order is marked delivered). {store} is the store the
+// customer collects from (the business name where there isn't one).
 
 export const DEFAULT_ORDER_MESSAGES: Record<string, string> = {
   processing: 'Hi {name},\n\nThank you for your recent order #{order}. We\'ve got it and will begin processing. You can reply to this message with any questions.\n\n- {business}',
@@ -22,7 +28,13 @@ export const DEFAULT_ORDER_MESSAGES: Record<string, string> = {
   // Tracking the store added after "We'll send tracking details soon" went out.
   tracking_update: "Hi {name}, here's the tracking for your order #{order}:\n{tracking}\n\n- {business}",
   'on-hold': 'Hi {name}, your order #{order} is on hold while we confirm a few details. We\'ll be in touch shortly — reply here anytime.',
+  ready_for_collection: 'Hi {name}, your order #{order} is ready to collect from {store}. Please bring your order number with you.\n\n- {business}',
+  delivered: 'Hi {name}, your order #{order} has been delivered. We hope you love it! Reply here if anything isn\'t right.\n\n- {business}',
 }
+
+/** Step messages (a store's `stage`) Colvy sends, once per order each. */
+export const STAGE_MESSAGE_KEYS = ['ready_for_collection', 'delivered'] as const
+export type OrderStage = 'ready_for_collection' | 'out_for_delivery' | 'delivered' | 'collected'
 
 // The earlier default templates (no {name} / #{order}). A saved config that
 // still holds one of these was never really customised — it just captured the
