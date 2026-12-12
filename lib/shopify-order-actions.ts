@@ -215,6 +215,55 @@ export type RefundRequest = {
   idempotencyKey?: string
 }
 
+const SENT_FO = new Set(['CLOSED'])                          // fulfilled from there
+const OPEN_FO = new Set(['OPEN', 'IN_PROGRESS', 'SCHEDULED', 'ON_HOLD'])
+
+/**
+ * Where each refunded item goes back into stock, and how. Shopify refuses a
+ * restock without a location ("You need to set a location to restock
+ * items"). An item not sent yet is cancelled back into stock at the location
+ * it's waiting at (CANCEL); one that was sent comes back as a return to the
+ * location it was sent from (RETURN). Those are its fulfillment orders'
+ * locations; failing that, the shop's first active location.
+ */
+export async function restockLines(svc: Pick<ShopifyService, 'gql'>, externalId: string, items: { lineItemId: string; quantity: number }[]) {
+  const { data, errors } = await svc.gql<any>(
+    `query Restock($id: ID!) {
+      order(id: $id) {
+        lineItems(first: 250) { nodes { id unfulfilledQuantity } }
+        fulfillmentOrders(first: 30) { nodes { status assignedLocation { location { id } } lineItems(first: 250) { nodes { lineItem { id } } } } }
+      }
+    }`,
+    { id: orderGid(externalId) },
+  )
+  check('Couldn’t work out where to put the items back in stock', errors, [])
+  const unfulfilled = new Map<string, number>()
+  for (const li of data?.order?.lineItems?.nodes || []) unfulfilled.set(String(li.id), Number(li.unfulfilledQuantity) || 0)
+  const sentFrom = new Map<string, string>(), waitingAt = new Map<string, string>(), anyAt = new Map<string, string>()
+  for (const fo of data?.order?.fulfillmentOrders?.nodes || []) {
+    const loc = fo?.assignedLocation?.location?.id
+    if (!loc) continue
+    for (const n of fo?.lineItems?.nodes || []) {
+      const id = String(n?.lineItem?.id || '')
+      if (!id) continue
+      if (SENT_FO.has(fo.status) && !sentFrom.has(id)) sentFrom.set(id, loc)
+      if (OPEN_FO.has(fo.status) && !waitingAt.has(id)) waitingAt.set(id, loc)
+      if (!anyAt.has(id)) anyAt.set(id, loc)
+    }
+  }
+  let fallback: string | null = null
+  if (items.some(i => !anyAt.has(i.lineItemId))) {
+    const { data: l } = await svc.gql<any>(`query Locations { locations(first: 10) { nodes { id isActive } } }`, {})
+    const nodes = l?.locations?.nodes || []
+    fallback = nodes.find((n: any) => n?.isActive)?.id || nodes[0]?.id || null
+  }
+  return items.map(i => {
+    const cancel = (unfulfilled.get(i.lineItemId) || 0) >= i.quantity
+    const locationId = (cancel ? waitingAt.get(i.lineItemId) : sentFrom.get(i.lineItemId)) || anyAt.get(i.lineItemId) || fallback
+    return { ...i, restockType: cancel ? 'CANCEL' : 'RETURN', ...(locationId ? { locationId } : {}) }
+  })
+}
+
 /**
  * Refund through Shopify. Shopify works out what the chosen items (and
  * shipping) come to and which payments to refund (suggestedRefund); a custom
@@ -224,9 +273,11 @@ export type RefundRequest = {
  */
 export async function shopifyRefund(db: any, ref: ShopifyOrderRef, r: RefundRequest) {
   const svc = await serviceFor(db, ref.integ)
-  const refundLineItems = (r.lineItems || []).filter(li => Number(li.qty) > 0).map(li => ({
-    lineItemId: lineGid(li.id), quantity: Math.floor(Number(li.qty)), restockType: r.restock ? 'RETURN' : 'NO_RESTOCK',
-  }))
+  const chosen = (r.lineItems || []).filter(li => Number(li.qty) > 0).map(li => ({ lineItemId: lineGid(li.id), quantity: Math.floor(Number(li.qty)) }))
+  // Back in stock: at the right location, as a return or a cancellation (restockLines).
+  const refundLineItems: any[] = r.restock && chosen.length
+    ? await restockLines(svc, ref.externalId, chosen)
+    : chosen.map(x => ({ ...x, restockType: 'NO_RESTOCK' }))
   const shippingAmount = r.shipping && r.shipping > 0 ? Number(r.shipping.toFixed(2)) : null
   const itemised = refundLineItems.length > 0 || shippingAmount != null
 
@@ -242,7 +293,7 @@ export async function shopifyRefund(db: any, ref: ShopifyOrderRef, r: RefundRequ
         }
       }
     }`,
-    { id: orderGid(ref.externalId), items: refundLineItems.map(({ restockType, ...x }) => x), shipping: shippingAmount, full: !itemised },
+    { id: orderGid(ref.externalId), items: refundLineItems.map(({ lineItemId, quantity }) => ({ lineItemId, quantity })), shipping: shippingAmount, full: !itemised },
   )
   check('Couldn’t work out the refund', se, [])
   const order = s?.order
