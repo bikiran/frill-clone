@@ -102,7 +102,7 @@ export async function GET(req: NextRequest) {
 }
 
 // POST — add a customer to a waitlist.
-// { companyId, itemName, wooProductId? | shopifyProductId? + shopifyVariantId?,
+// { companyId, itemName, wooProductId? | shopifyProductId? + shopifyVariantId? | prextyProductId? + prextyVariantId?,
 //   itemImage?, itemUrl?, contactId?, conversationId?, customerName?, phone?,
 //   email?, note?, source? }
 export async function POST(req: NextRequest) {
@@ -135,6 +135,9 @@ export async function POST(req: NextRequest) {
         itemName = itemName || it.name; itemImage = itemImage || it.image; itemUrl = it.url || itemUrl
       }
     }
+    // A Prexty product (and option, or any option when none is given): Prexty's restocks find it (lib/prexty-store).
+    const prextyProductId = !wooProductId && !shopifyProductId && b.prextyProductId ? Number(b.prextyProductId) || null : null
+    const prextyVariantId = prextyProductId && b.prextyVariantId ? Number(b.prextyVariantId) || null : null
     if (!itemName) return NextResponse.json({ error: 'What are they waiting for? Pick a product or type the item.' }, { status: 400 })
 
     let { contactId = null, conversationId = null, customerName = null, phone = null, email = null } = b
@@ -153,7 +156,7 @@ export async function POST(req: NextRequest) {
     email = email ? String(email).trim() : null
     if (!phone && !email) return NextResponse.json({ error: 'This customer has no phone or email to notify.' }, { status: 400 })
 
-    const { data, error } = await db.from('stock_waitlist').insert({
+    const row = {
       company_id: companyId, contact_id: contactId, conversation_id: conversationId,
       woo_product_id: wooProductId, item_name: itemName, item_image: itemImage, item_url: itemUrl,
       ...(shopifyProductId ? { shopify_product_id: shopifyProductId, shopify_variant_id: shopifyVariantId } : {}),
@@ -161,7 +164,10 @@ export async function POST(req: NextRequest) {
       note: b.note ? String(b.note).slice(0, 500) : null,
       source: ['inbox', 'widget', 'manual'].includes(b.source) ? b.source : 'manual',
       created_by: access.userId || null,
-    }).select('*').maybeSingle()
+    }
+    let { data, error } = await db.from('stock_waitlist').insert({ ...row, ...(prextyProductId ? { prexty_product_id: prextyProductId, prexty_variant_id: prextyVariantId } : {}) }).select('*').maybeSingle()
+    // Before the Prexty columns: still added, by name.
+    if (error && prextyProductId && /prexty_/.test(String(error.message || ''))) ({ data, error } = await db.from('stock_waitlist').insert(row).select('*').maybeSingle())
     if (error) {
       if ((error as any).code === '23505') return NextResponse.json({ ok: true, duplicate: true })
       if (isMissingTable(error)) return NextResponse.json({ error: NEEDS_MIGRATION }, { status: 400 })

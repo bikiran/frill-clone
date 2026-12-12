@@ -6,6 +6,7 @@ import { logAiEvent } from '@/lib/ai-assistant/audit'
 import { mapWooStatus, mapWooPayment, statusMeta } from '@/lib/orders'
 import { WooCommerceService } from '@/lib/woocommerce-service'
 import { shopifyCheckStock, wooStoreStock } from '@/lib/outlet-stock-server'
+import { prextyIntegration, prextyCheckStock } from '@/lib/prexty-catalogue'
 import { storesText } from '@/lib/outlet-stock'
 import { replyToReview } from '@/lib/google-business'
 import { loadCompanyPublic, createInvite, bookingPageUrl } from '@/lib/booking'
@@ -932,9 +933,15 @@ export async function runReadTool(db: SupabaseClient, ctx: AssistantContext, nam
   if (name === 'check_stock') {
     const q = String(args?.query || '').trim()
     if (!q) return { error: 'Give a product name or SKU.' }
-    const store = await activeWooStore(D, ctx.companyId)
     const stockCtx = { companyId: ctx.companyId, conversationId: ctx.conversationId, contactId: ctx.contactId, dialledNumber: ctx.dialledNumber, outletId: ctx.outletId }
     const asked = typeof args?.store === 'string' ? args.store : null
+    // Prexty connected: its live stock (the till's and the online store's), first.
+    const px = await prextyIntegration(D, ctx.companyId)
+    if (px) {
+      const r = await prextyCheckStock(D, stockCtx, px, q, { asked, money: (n: any) => money(n) })
+      if (r) return r
+    }
+    const store = await activeWooStore(D, ctx.companyId)
     if (!store?.store_url) {
       // No WooCommerce store: a Shopify one answers, live, in the same shape.
       const shop = await activeShopifyStore(D, ctx.companyId)
