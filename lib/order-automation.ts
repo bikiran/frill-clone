@@ -17,7 +17,7 @@ import { linkContactIdentity, linkedContacts } from '@/lib/identity'
 import { attributeOrderToLinks } from '@/lib/link-attribution'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
 import { claimEvent, claimOrderAnnouncement, orderAlertVerb, orderSeenBefore } from '@/lib/order-alerts'
-import { DEFAULT_ORDER_MESSAGES, STAGE_MESSAGE_KEYS, type OrderStage, isStaleOrderMessage, thanksTooLate, withCompletedFallbacks, isPickupMethod, completedKey, trackingAlreadySent, withReviewLine, reviewRequestsOn, withTracking, type Parcel } from '@/lib/order-messages'
+import { DEFAULT_ORDER_MESSAGES, STAGE_MESSAGE_KEYS, type OrderStage, isStaleOrderMessage, thanksTooLate, withCompletedFallbacks, isPickupMethod, completedKey, trackingAlreadySent, trackingMessageReached, withReviewLine, reviewRequestsOn, withTracking, type Parcel } from '@/lib/order-messages'
 import { findCustomerGoogleReview } from '@/lib/review-match'
 import { logEnquiryReopened } from '@/lib/conversation-timeline'
 import { customerNoticeHeld } from '@/lib/order-notify'
@@ -286,6 +286,11 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
     // details soon".
     sendTracking = !pickup && !trackingSent && !!o.tracking?.length
     template = messages[completedKey({ pickup, trackingSent: trackingSent || sendTracking })]
+    // Colvy's own tracking message already told them it's been dispatched:
+    // no second "has been dispatched" message.
+    if (trackingSent && await trackingMessageReached(db, companyId, { channel: o.channel, externalId: o.externalId, number: o.number, createdAt: o.createdAt, conversationIds: convIds })) {
+      template = ''; sendTracking = false
+    }
     // Marked delivered without being dispatched first: the "Delivered" step
     // message below goes instead of "dispatched" (one text, not two).
     if (!pickup && o.stage === 'delivered') { template = ''; deliveredInsteadOfCompleted = true }

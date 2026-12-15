@@ -180,6 +180,49 @@ export function withCompletedFallbacks(saved: Record<string, string>): Record<st
  * sent it from the order (a "tracking sent" event), or a tracking message went
  * into one of the customer's conversations since the order was placed.
  */
+/**
+ * Did Colvy's own tracking message for this order reach the customer? Sent
+ * from the Orders page or the inbox's Send tracking, it already says "Your
+ * order 1354 has been dispatched" with the tracking, so the store's Completed
+ * message after it would tell them twice: it's skipped instead.
+ *
+ * Reached means sent, or a text held for sending hours; not one that failed.
+ * Evidence: the order's own "tracking_sent" event (the Orders page), or a
+ * tracking message in the customer's conversations since the order was placed
+ * that names this order (or no order at all, as the inbox's can).
+ */
+export async function trackingMessageReached(db: any, companyId: string, o: { channel: string; externalId: string; number: string; createdAt?: string | null; conversationIds: string[] }): Promise<boolean> {
+  const since = o.createdAt && !Number.isNaN(Date.parse(o.createdAt))
+    ? new Date(o.createdAt).toISOString()
+    : new Date(Date.now() - 60 * 86400000).toISOString()
+  const fromOrder = (async () => {
+    const { data: row } = await db.from('orders').select('id')
+      .eq('company_id', companyId).eq('sales_channel', o.channel).eq('external_order_id', String(o.externalId)).maybeSingle()
+    if (!row?.id) return false
+    const { data } = await db.from('order_events').select('detail').eq('order_id', row.id).eq('type', 'tracking_sent').limit(10)
+    return (data || []).some((e: any) => !/^Tracking saved, but not sent/i.test(String(e?.detail || '')))
+  })().catch(() => false)
+  const fromChat = (async () => {
+    const ids = o.conversationIds.filter(Boolean)
+    if (!ids.length) return false
+    const { data } = await db.from('messages').select('content, metadata')
+      .in('conversation_id', ids).eq('metadata->>tracking', 'true').gte('created_at', since).limit(20)
+    const num = String(o.number || '').replace(/^#/, '').trim()
+    const escaped = num.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // "order 1354", "order #1354", "Order #WEB-00041": this order, not 13540 or WEB-000410.
+    const thisOrder = num ? new RegExp('order\\s*#?\\s*' + escaped + '(?![\\w-])', 'i') : null
+    return (data || []).some((m: any) => {
+      const meta = m?.metadata || {}
+      // The store's own dispatch message carries its tracking too: that's this message, not Colvy's.
+      if (meta.order_automation || meta.delivery_failed) return false
+      const text = String(m?.content || '')
+      return (thisOrder ? thisOrder.test(text) : false) || !/order\s*#?\s*[\w-]*\d/i.test(text)
+    })
+  })().catch(() => false)
+  const [a, b] = await Promise.all([fromOrder, fromChat])
+  return a || b
+}
+
 export async function trackingAlreadySent(db: any, companyId: string, o: { channel: string; externalId: string; createdAt?: string | null; conversationIds: string[] }): Promise<boolean> {
   const since = o.createdAt && !Number.isNaN(Date.parse(o.createdAt))
     ? new Date(o.createdAt).toISOString()

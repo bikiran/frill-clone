@@ -181,7 +181,14 @@ console.log('When the link isn’t added')
   const sent = world({ enabled: true }, { messages: [{ id: 'm0', conversation_id: 'cv-x', sender_type: 'agent', content: 'Tracking: …', metadata: { tracking: 'true' }, created_at: new Date().toISOString() }], conversations: [{ id: 'cv-x', company_id: CO, contact_id: 'ct-1', last_message_at: new Date().toISOString() }] })
   await go(sent, shopifyOrder())
   const r = autos(sent)
-  ok(r.length === 1 && r[0].content === 'Hi Emma, your order #1044 has been dispatched. Thanks for choosing Reef & Co!', 'tracking already sent from Colvy: the plain dispatch message', r.map(x => x.content))
+  // Colvy's tracking message already told them (lib/order-messages trackingMessageReached): no second message.
+  ok(r.length === 0 && sends.length === 0, 'tracking already sent from Colvy: no second dispatch message', { auto: r.map(x => x.content), sends })
+
+  // Colvy's tracking message failed to send: the plain dispatch message, as before.
+  const notReached = world({ enabled: true }, { messages: [{ id: 'm0', conversation_id: 'cv-x', sender_type: 'agent', content: 'Tracking: …', metadata: { tracking: 'true', delivery_failed: true }, created_at: new Date().toISOString() }], conversations: [{ id: 'cv-x', company_id: CO, contact_id: 'ct-1', last_message_at: new Date().toISOString() }] })
+  await go(notReached, shopifyOrder())
+  const nr = autos(notReached)
+  ok(nr.length === 1 && nr[0].content === 'Hi Emma, your order #1044 has been dispatched. Thanks for choosing Reef & Co!', 'Colvy’s tracking message failed: the plain dispatch message', nr.map(x => x.content))
 
   const pickup = world()
   await go(pickup, shopifyOrder({ shippingLines: { nodes: [{ title: 'Click & Collect - Testville' }] } }))
