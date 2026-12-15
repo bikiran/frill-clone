@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react'
+import { prextyCanComplete } from '@/lib/prexty-order-stage'
 import { powersHint, powersSoon } from '@/lib/powers/client'
 import { useSearchParams } from 'next/navigation'
 import { createPortal } from 'react-dom'
@@ -2228,8 +2229,11 @@ function OrderDrawer({ order, companyId, me, team, locations, accent, allTags, t
   // ── Store order actions (WooCommerce or Shopify) ──────────────────────────
   // The order routes take "shopify-<id>" for a Shopify order and act in Shopify.
   const isShopifyOrder = order.sales_channel === 'shopify'
-  const storeRef = isShopifyOrder ? `shopify-${order.external_order_id}` : order.external_order_id
-  const storeName = isShopifyOrder ? 'Shopify' : 'WooCommerce'
+  // A Prexty online store order: completed in Prexty (lib/prexty-order-actions).
+  const isPrextyOrder = order.sales_channel === 'prexty' && !!order.external_order_id
+  const prextyCompletes = isPrextyOrder && prextyCanComplete(order.metadata?.prexty?.next_stages, order.metadata?.prexty?.stage, order.status)
+  const storeRef = isShopifyOrder ? `shopify-${order.external_order_id}` : isPrextyOrder ? `prexty-${order.external_order_id}` : order.external_order_id
+  const storeName = isShopifyOrder ? 'Shopify' : isPrextyOrder ? 'Prexty' : 'WooCommerce'
   const refundsAsked = useRef<string | null>(null)
   const orderIdRef = useRef(order.id)
   const loadRefunds = useCallback(async (force = false) => {
@@ -2266,7 +2270,9 @@ function OrderDrawer({ order, companyId, me, team, locations, accent, allTags, t
         }
       : {
           title: `Mark order ${order.order_number} as completed?`,
-          message: isShopifyOrder ? 'This marks it paid (if it isn’t yet) and fulfilled in Shopify.' : `This completes it in ${storeName}.`,
+          message: isShopifyOrder ? 'This marks it paid (if it isn’t yet) and fulfilled in Shopify.'
+            : isPrextyOrder ? `This marks it ${isClickCollect(order) ? 'collected' : 'delivered'} in Prexty.`
+            : `This completes it in ${storeName}.`,
           confirmLabel: 'Complete', tone: 'primary',
         })
     if (!picked) return
@@ -2275,14 +2281,18 @@ function OrderDrawer({ order, companyId, me, team, locations, accent, allTags, t
       const res = await authFetch('/api/orders/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ companyId, orderId: storeRef, status: 'completed', conversationId: order.conversation_id || undefined, notifyCustomer: picked.notify }) })
       const j = await res.json().catch(() => ({}))
       if (!res.ok || j.error) onFlash(`Failed: ${j.error || res.status}`)
-      else { onPatch({ status: 'shipped', fulfilment_status: 'fulfilled' }, { type: 'status_changed', detail: `Marked completed in ${storeName}${picked.notify ? '' : ' · customer not notified'}` }); order.status = 'shipped'; onFlash(picked.notify ? 'Order marked completed' : 'Order completed. Customer not notified') }
+      else {
+        // A Prexty order also keeps Prexty's answer: where it is now, so Complete goes.
+        const prextyMeta = isPrextyOrder ? { metadata: { ...(order.metadata || {}), prexty: { ...(order.metadata?.prexty || {}), stage: j.stage || 'completed', next_stages: Array.isArray(j.nextStages) ? j.nextStages : [] } } } : {}
+        onPatch({ status: 'shipped', fulfilment_status: 'fulfilled', ...prextyMeta }, { type: 'status_changed', detail: `Marked completed in ${storeName}${picked.notify ? '' : ' · customer not notified'}` }); order.status = 'shipped'; onFlash(picked.notify ? 'Order marked completed' : 'Order completed. Customer not notified')
+      }
     } catch (e: any) { onFlash(`Error: ${e?.message || e}`) }
     setActBusy('')
   }
   // Every item just got marked sent: offer to complete the order.
   const onAllItemsSent = async () => {
     if (['shipped', 'cancelled', 'refunded'].includes(order.status)) return
-    const isStore = order.sales_channel === 'woocommerce' || (isShopifyOrder && !!order.external_order_id)
+    const isStore = order.sales_channel === 'woocommerce' || (isShopifyOrder && !!order.external_order_id) || prextyCompletes
     if (isStore) return markCompleted({ allSent: true })
     // Manual / POS orders complete in Colvy only.
     if (!await confirmDialog({ title: 'All items sent. Order completed?', message: `Mark order ${order.order_number} as completed?`, confirmLabel: 'Yes, complete', cancelLabel: 'No', tone: 'primary' })) return
@@ -3180,7 +3190,8 @@ function OrderDrawer({ order, companyId, me, team, locations, accent, allTags, t
                 return <>
                   {isWoo && wooStoreUrl && <button type="button" className="od-small" onClick={editInWoo}><svg {...I} width={14} height={14}><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>Edit in WooCommerce</button>}
                   {isShopifyOrder && shopDomain && order.external_order_id && <a className="od-small" href={`https://${shopDomain}/admin/orders/${order.external_order_id}`} target="_blank" rel="noopener noreferrer"><svg {...I} width={14} height={14}><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>Open in Shopify</a>}
-                  {isStore && !['shipped', 'cancelled', 'refunded'].includes(order.status) && <button type="button" className="od-small green" disabled={actBusy === 'done'} onClick={() => markCompleted()}><svg {...I} width={14} height={14}><path d="M20 6 9 17l-5-5" /></svg>{actBusy === 'done' ? 'Completing…' : 'Complete'}</button>}
+                  {isPrextyOrder && order.metadata?.prexty?.admin_url && <a className="od-small" href={order.metadata.prexty.admin_url} target="_blank" rel="noopener noreferrer"><svg {...I} width={14} height={14}><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>Open in Prexty</a>}
+                  {((isStore && !['shipped', 'cancelled', 'refunded'].includes(order.status)) || prextyCompletes) && <button type="button" className="od-small green" disabled={actBusy === 'done'} onClick={() => markCompleted()}><svg {...I} width={14} height={14}><path d="M20 6 9 17l-5-5" /></svg>{actBusy === 'done' ? 'Completing…' : 'Complete'}</button>}
                   {isClickCollect(order) && order.status !== 'shipped' && order.status !== 'cancelled' && <button type="button" className="od-small blue" disabled={actBusy === 'notify'} onClick={notifyPickup}><svg {...I} width={14} height={14}><rect x="2" y="4" width="20" height="16" rx="2" /><path d="m22 7-10 5L2 7" /></svg>{actBusy === 'notify' ? 'Sending…' : 'Ready for pickup'}</button>}
                   {isStore && order.status !== 'refunded' && !(refundedTotal > 0 && refundedTotal + 0.005 >= (Number(order.total) || 0)) && <button type="button" className="od-small amber" disabled={actBusy === 'refund'} onClick={issueRefund}><svg {...I} width={14} height={14}><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>{actBusy === 'refund' ? '…' : 'Refund'}</button>}
                   <button type="button" className="od-small" disabled={actBusy === 'invoice'} onClick={genInvoice}><svg {...I} width={14} height={14}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="8" y1="13" x2="16" y2="13" /><line x1="8" y1="17" x2="13" y2="17" /></svg>{actBusy === 'invoice' ? 'Making…' : 'Invoice'}</button>

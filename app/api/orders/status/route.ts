@@ -7,6 +7,7 @@ import { shopifyDraftAction, shopifyStoreFor, ShopifyCreateError } from '@/lib/s
 import { readStoreJson } from '@/lib/store-response'
 import { forgetWooOrders } from '@/lib/woocommerce-service'
 import { wantsNotify, quietStatuses, quietMetaValue, holdCustomerNotice, releaseCustomerNotice, QUIET_META_KEY, QUIET_NOTE } from '@/lib/order-notify'
+import { resolvePrextyOrderRef, prextyMoveOrder, PrextyActionError, PREXTY_STAGES, type PrextyStage } from '@/lib/prexty-order-actions'
 
 function admin() {
   return createClient(
@@ -22,13 +23,16 @@ function admin() {
 // Shopify orders (orderId "shopify-<id>", an `orders` row id, or channel
 // 'shopify') get the same status words applied in Shopify — paid, fulfilled,
 // on hold, cancelled (lib/shopify-order-actions).
+// Prexty online store orders (orderId "prexty-<id>", an `orders` row id, or
+// channel 'prexty') are moved on in Prexty: "completed", or `stage` for another
+// step (lib/prexty-order-actions). Cancelling and refunds stay in Prexty.
 //
 // notifyCustomer (default true): false = "Notify customer" was unticked, so the
 // customer hears nothing about this change from Colvy (lib/order-notify), and
 // WooCommerce's own customer email is held by the Colvy WordPress plugin.
 export async function POST(req: NextRequest) {
   try {
-    const { companyId, integrationId, orderId, status, conversationId, channel, orderRowId, reason, notifyCustomer } = await req.json()
+    const { companyId, integrationId, orderId, status, conversationId, channel, orderRowId, reason, notifyCustomer, stage, trackingNote } = await req.json()
     if (!companyId || !orderId || !status) return NextResponse.json({ error: 'Missing companyId, orderId or status' }, { status: 400 })
     const notify = wantsNotify(notifyCustomer)
     const quiet = quietStatuses(status)
@@ -76,6 +80,30 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true, status: r.status, channel: 'shopify', orderId: (r as any).orderId || null })
       } catch (e: any) {
         return NextResponse.json({ error: e.message }, { status: e instanceof ShopifyCreateError || e instanceof ShopifyActionError ? e.status : 502 })
+      }
+    }
+
+    // A Prexty online store order.
+    const prexty = await resolvePrextyOrderRef(db, companyId, { orderId, channel, orderRowId })
+    if (prexty) {
+      const to = String(stage || (status === 'completed' ? 'completed' : '')) as PrextyStage
+      if (!(PREXTY_STAGES as readonly string[]).includes(to)) {
+        return NextResponse.json({ error: 'Prexty orders can be marked completed from Colvy. Cancel or refund them in Prexty.' }, { status: 400 })
+      }
+      try {
+        const r = await prextyMoveOrder(db, companyId, prexty, to, { notify, trackingNote: trackingNote || null })
+        if (conversationId) {
+          const content = `🛒 Order #${r.number || prexty.row?.order_number || prexty.externalId} ${to === 'completed' ? 'completed' : `moved to ${r.label || to}`} in Prexty.${notify ? '' : ` ${QUIET_NOTE}`}`
+          try {
+            const { data: dup } = await db.from('messages').select('id')
+              .eq('conversation_id', conversationId).eq('sender_type', 'system').eq('content', content)
+              .gte('created_at', new Date(Date.now() - 10 * 60 * 1000).toISOString()).limit(1)
+            if (!dup || dup.length === 0) await db.from('messages').insert({ conversation_id: conversationId, company_id: companyId, sender_type: 'system', content, is_read: true })
+          } catch {}
+        }
+        return NextResponse.json({ ok: true, status: r.stage === 'completed' || r.stage === 'dispatched' ? 'completed' : 'processing', stage: r.stage, label: r.label, nextStages: r.next_stages, channel: 'prexty', notified: notify })
+      } catch (e: any) {
+        return NextResponse.json({ error: e.message }, { status: e instanceof PrextyActionError ? e.status : 502 })
       }
     }
 
