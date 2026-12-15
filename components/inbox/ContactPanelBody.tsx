@@ -7,6 +7,7 @@
 // Moved out of app/admin/inbox/page.tsx unchanged. Its names come from the
 // inbox controller through useInbox().
 
+import { prextyCanComplete, prextyAwaitsPayment } from '@/lib/prexty-order-stage'
 import CustomerMatchCard from '@/components/CustomerMatchCard'
 import { supabase } from '@/lib/supabase'
 import AddressAutocomplete from '@/components/AddressAutocomplete'
@@ -1159,6 +1160,13 @@ export default function ContactPanelBody() {
                     {o._channel === 'prexty' ? (
                     // A Prexty online store order: it's changed in Prexty, so only what Colvy can do here.
                     <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+                      {/* An online store order is completed in Prexty, from here (not a register sale). */}
+                      {/^prexty-/.test(String(oid)) && prextyCanComplete(o.prexty_next, o.prexty_stage, o.status) && (
+                        <button type="button" onClick={() => markOrderCompleted({ ...payload, collect: /collect/i.test(String(o.shipping_method || '')) })} style={miniBtn('#15803d')}>Mark completed</button>
+                      )}
+                      {/^prexty-/.test(String(oid)) && prextyAwaitsPayment(o.prexty_next, o.prexty_stage) && (
+                        <span style={{ fontSize: 11.5, color: 'var(--slate)', alignSelf: 'center' }} title="Prexty completes a pay-in-store order once its payment is recorded.">Record the payment in Prexty to complete it</span>
+                      )}
                       {companyId && <button type="button" onClick={() => setReceiptFor({ orderId: o.id })} style={miniBtn('var(--ink)')}>Send receipt</button>}
                       {o.admin_url && <a href={o.admin_url} target="_blank" rel="noopener noreferrer" style={{ ...miniBtn('#c0262d'), textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>Open in Prexty</a>}
                       {o.status_url && <button type="button" onClick={() => { navigator.clipboard?.writeText(o.status_url); showToast('Order link copied') }} style={miniBtn('var(--slate)')}>Copy order link</button>}

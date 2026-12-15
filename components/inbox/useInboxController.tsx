@@ -2983,7 +2983,8 @@ export function useInboxController() {
           ...(r.pos_source === 'prexty' ? { pos_source: 'prexty', pos_sale_id: r.pos_sale_id || null, pos_outlet: r.metadata?.prexty?.outlet || null, pos_location_id: r.store_location_id || null } : {}),
           ...(store === 'shopify'
             ? { shop: r.metadata?.shopify?.shop || null, status_url: r.metadata?.shopify?.status_url || null }
-            : { admin_url: r.metadata?.prexty?.admin_url || null, status_url: r.metadata?.prexty?.order_url || null }),
+            : { admin_url: r.metadata?.prexty?.admin_url || null, status_url: r.metadata?.prexty?.order_url || null,
+                prexty_stage: r.metadata?.prexty?.stage || null, prexty_next: Array.isArray(r.metadata?.prexty?.next_stages) ? r.metadata.prexty.next_stages : null }),
         }
       })
     }
@@ -4645,10 +4646,13 @@ export function useInboxController() {
     const orderId = payload.order_id || payload.id
     if (!orderId) { showToast('No order id for this order'); return }
     const isShopify = /^shopify-/.test(String(orderId))
+    const isPrexty = /^prexty-/.test(String(orderId))
     // "Notify customer" (ticked by default): untick it to complete quietly.
     const picked = await confirmNotify({
       title: `Mark order #${payload.order_number || orderId} as completed?`,
-      message: isShopify ? 'This marks it paid (if it isn’t yet) and fulfilled in Shopify.' : 'This completes it in WooCommerce.',
+      message: isShopify ? 'This marks it paid (if it isn’t yet) and fulfilled in Shopify.'
+        : isPrexty ? (payload.collect ? 'This marks it collected in Prexty.' : 'This marks it delivered in Prexty.')
+        : 'This completes it in WooCommerce.',
       confirmLabel: 'Complete', tone: 'primary',
     })
     if (!picked) return
@@ -4666,6 +4670,11 @@ export function useInboxController() {
       if (!res.ok) throw new Error(data.error || 'Could not update the order')
       showToast(`Order #${payload.order_number || orderId} marked completed${picked.notify ? '' : '. Customer not notified'}`)
       if (selected) { loadWooData(contact?.id || null, contact?.email, contact?.phone); loadConversationExtras(selected.id) }
+      // Prexty's webhook moves the order's status on a moment later: look again then.
+      if (isPrexty && selected) {
+        const convId = selected.id
+        setTimeout(() => { if (selectedIdRef.current === convId) loadWooData(contact?.id || null, contact?.email, contact?.phone) }, 6000)
+      }
     } catch (e: any) {
       alertDialog('Could not mark the order completed: ' + e.message)
     }

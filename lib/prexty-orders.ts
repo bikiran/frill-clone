@@ -125,6 +125,10 @@ export async function upsertPrextyOrder(db: any, companyId: string, n: NormalOrd
       order_url: httpUrl(body?.order_url), admin_url: httpUrl(body?.admin_url),
       refunded: num(body?.refunded_total) || 0, ready: !!body?.prexty?.ready,
       collection_outlet: str(body?.collection_outlet, 120) || null,
+      // Prexty's stage and the ones it can move to next ("Mark completed" shows
+      // when "completed" is one); null from a Prexty that doesn't send them.
+      stage: str(body?.prexty?.stage, 40) || null,
+      next_stages: Array.isArray(body?.prexty?.next_stages) ? body.prexty.next_stages.map((s: any) => str(s, 40)).filter(Boolean).slice(0, 8) : null,
     },
   }
 
