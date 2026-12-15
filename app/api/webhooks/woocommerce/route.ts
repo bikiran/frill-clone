@@ -13,7 +13,7 @@ import { upsertWooOrder } from '@/lib/orders-sync'
 import { upsertOrderLine } from '@/lib/order-line'
 import { claimEvent, claimOrderAnnouncement, inStoreLabel, orderAlertVerb, orderSeenBefore, wooPushIcon } from '@/lib/order-alerts'
 import { wooDateToISO } from '@/lib/orders'
-import { DEFAULT_ORDER_MESSAGES, isStaleOrderMessage, thanksTooLate, withCompletedFallbacks, isPickupMethod, completedKey, trackingAlreadySent, withReviewLine, reviewRequestsOn } from '@/lib/order-messages'
+import { DEFAULT_ORDER_MESSAGES, isStaleOrderMessage, thanksTooLate, withCompletedFallbacks, isPickupMethod, completedKey, trackingAlreadySent, trackingMessageReached, withReviewLine, reviewRequestsOn } from '@/lib/order-messages'
 import { findCustomerGoogleReview } from '@/lib/review-match'
 import { logEnquiryReopened } from '@/lib/conversation-timeline'
 import { notifyWaitlist, resolveWaitlistSettings } from '@/lib/waitlist'
@@ -495,6 +495,15 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
       conversationIds: convIds,
     })
     template = messages[completedKey({ pickup, trackingSent })]
+    // Colvy's own tracking message already told them it's been dispatched:
+    // no second "has been dispatched" message.
+    if (trackingSent && await trackingMessageReached(db, companyId, {
+      channel: 'woocommerce', externalId: String(order.id), number: String(order.number || order.id),
+      createdAt: wooDateToISO(order), conversationIds: convIds,
+    })) {
+      template = ''
+      console.log('[Order automation] dispatched message skipped: Colvy’s tracking message already said so', { order: order.number || order.id })
+    }
   }
 
   // The automation message sends when enabled. For a brand-new order we ALWAYS
