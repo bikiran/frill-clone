@@ -2257,7 +2257,7 @@ function OrderDrawer({ order, companyId, me, team, locations, accent, allTags, t
     if (/refund/i.test(`${order.payment_status || ''} ${order.status || ''}`)) loadRefunds()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.id])
-  const refundedTotal = refunds ? refunds.reduce((s, r) => s + r.amount, 0) : Math.abs(Number(order.total_refunded) || 0)
+  const refundedTotal = refunds ? refunds.reduce((s, r) => s + r.amount, 0) : Math.abs(Number(order.total_refunded ?? (isPrextyOrder ? order.metadata?.prexty?.refunded : 0)) || 0)
   const markCompleted = async (opts: { allSent?: boolean } = {}) => {
     // "Notify customer" (ticked by default): untick it to complete quietly.
     const picked = await confirmNotify(opts.allSent
