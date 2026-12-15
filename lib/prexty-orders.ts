@@ -16,6 +16,14 @@
 // Prexty's statuses arrive already in WooCommerce's words (processing,
 // on-hold, completed, cancelled, failed, refunded); `prexty` carries Prexty's
 // own, and `fulfilment` whether it's delivered or collected.
+//
+// Refunds: Prexty sends the order again for each refund, a part refund too,
+// with `refunded_total` (what has come back so far) and `refunds` (each one,
+// `exchange` for items swapped at a till). The board keeps them (the panels'
+// "Partially refunded"); each new part refund or exchange goes in the order's
+// history and as a note in the customer's conversation. The customer isn't
+// messaged for a part refund, as for WooCommerce and Shopify (Prexty can email
+// them itself); a full refund is the "refunded" status and its message.
 
 import { recoverAbandonedCarts } from '@/lib/abandoned-carts'
 import { runOrderAutomation, type NormalOrder, type OrderStatusWord } from '@/lib/order-automation'
@@ -78,6 +86,30 @@ const payment = (n: NormalOrder, body: any): string =>
     : Number(body?.prexty?.payment_state) === 2 || body?.paid_at ? 'paid'
     : 'pending'
 
+export type PrextyRefund = { key: string; at: string | null; amount: number; exchange: boolean; till: boolean; items: { name: string; qty: number }[] }
+
+/** Each refund Prexty sent with the order (its refund log), oldest first. */
+export function refundsOf(body: any): PrextyRefund[] {
+  return (Array.isArray(body?.refunds) ? body.refunds : []).slice(-50).map((r: any) => ({
+    key: str(r?.key, 60),
+    at: str(r?.at, 40) || null,
+    amount: Math.abs(num(r?.amount) ?? 0),
+    exchange: !!r?.exchange,
+    till: !!r?.till,
+    items: (Array.isArray(r?.items) ? r.items : []).slice(0, 30).map((i: any) => ({ name: str(i?.name, 120) || 'Item', qty: Number(i?.qty) || 0 })),
+  })).filter((r: PrextyRefund) => r.key)
+}
+
+const money2 = (n: number) => `$${(Number(n) || 0).toFixed(2)}`
+const itemList = (r: PrextyRefund) => r.items.map(i => `${i.name} ×${Number.isInteger(i.qty) ? i.qty : Number(i.qty.toFixed(3))}`).join(', ')
+
+/** The thread note for a part refund or a till exchange. */
+export function refundNote(n: Pick<NormalOrder, 'number' | 'total'>, r: PrextyRefund, refundedSoFar: number): string {
+  const items = itemList(r)
+  if (r.exchange) return `🔄 Order #${n.number}: ${items || money2(r.amount)} exchanged in store${items ? ` (${money2(r.amount)})` : ''}.`
+  return `↩️ Order #${n.number}: ${money2(r.amount)} refunded in Prexty${items ? ` (${items})` : ''}. ${money2(refundedSoFar)} of ${money2(n.total)} refunded so far.`
+}
+
 /** Insert or refresh the order on the Orders board. Returns the orders.id. */
 export async function upsertPrextyOrder(db: any, companyId: string, n: NormalOrder, body: any): Promise<string | null> {
   const items: any[] = (Array.isArray(body?.items) ? body.items : []).slice(0, 200)
@@ -125,6 +157,8 @@ export async function upsertPrextyOrder(db: any, companyId: string, n: NormalOrd
       order_url: httpUrl(body?.order_url), admin_url: httpUrl(body?.admin_url),
       refunded: num(body?.refunded_total) || 0, ready: !!body?.prexty?.ready,
       collection_outlet: str(body?.collection_outlet, 120) || null,
+      // Each refund (part refunds too), so a new one is told apart from one already noted.
+      refunds: refundsOf(body).map(r => ({ key: r.key, at: r.at, amount: r.amount, exchange: r.exchange })),
       // Prexty's stage and the ones it can move to next ("Mark completed" shows
       // when "completed" is one); null from a Prexty that doesn't send them.
       stage: str(body?.prexty?.stage, 40) || null,
@@ -200,6 +234,14 @@ export async function prextyOnlineOrder(db: any, companyId: string, body: any) {
   const n = toNormalOrder(body)
   if (!n) return { ok: true, handled: false, reason: 'Not an order Colvy can read (no id or status)' }
 
+  // The refunds Colvy already knows of, before the board takes the new ones.
+  let knownRefunds: Set<string> | null = null
+  try {
+    const { data: prev } = await db.from('orders').select('metadata')
+      .eq('company_id', companyId).eq('sales_channel', 'prexty').eq('external_order_id', n.externalId).maybeSingle()
+    knownRefunds = new Set(((prev?.metadata?.prexty?.refunds || []) as any[]).map(r => String(r?.key || '')).filter(Boolean))
+  } catch {}
+
   let orderId: string | null = null
   try { orderId = await upsertPrextyOrder(db, companyId, n, body) } catch (e: any) { console.error('[prexty order] board', e?.message || e) }
 
@@ -226,5 +268,49 @@ export async function prextyOnlineOrder(db: any, companyId: string, body: any) {
       await d.from('orders').update(patch).eq('company_id', cid).eq('sales_channel', 'prexty').eq('external_order_id', o.externalId)
     },
   })
+
+  if (orderId && knownRefunds) {
+    try { await noteNewRefunds(db, companyId, n, body, orderId, knownRefunds) } catch (e: any) { console.error('[prexty order] refunds', e?.message || e) }
+  }
   return { ok: true, handled: true, order: orderId, status: n.status }
+}
+
+// A refund Colvy first hears of long after it was made (an order it had never
+// seen) goes in the history, without a note in the conversation.
+const NOTE_WITHIN_MS = 3 * 24 * 60 * 60 * 1000
+
+/**
+ * New refunds on the order: each in the order's history, and a note in the
+ * customer's conversation for a part refund or an exchange (a full refund is
+ * the "refunded" status: its line and message say it). Once per refund.
+ */
+async function noteNewRefunds(db: any, companyId: string, n: NormalOrder, body: any, orderId: string, known: Set<string>) {
+  const all = refundsOf(body)
+  const fresh = all.filter(r => !known.has(r.key))
+  if (!fresh.length) return
+  const { data: row } = await db.from('orders').select('conversation_id').eq('id', orderId).maybeSingle()
+  const convId: string | null = row?.conversation_id || null
+  let soFar = all.filter(r => !r.exchange && !fresh.includes(r)).reduce((s, r) => s + r.amount, 0)
+  for (const r of fresh) {
+    if (!r.exchange) soFar += r.amount
+    const text = refundNote(n, r, soFar)
+    try {
+      await db.from('order_events').insert({
+        order_id: orderId, company_id: companyId, type: r.exchange ? 'exchanged' : 'refunded', actor_name: 'Prexty',
+        detail: r.exchange ? `Exchanged in store · ${itemList(r) || money2(r.amount)}` : `Refunded ${money2(r.amount)} in Prexty${itemList(r) ? ` · ${itemList(r)}` : ''} · ${r.key}`,
+      })
+    } catch {}
+    const at = Date.parse(r.at || '')
+    const recent = !Number.isFinite(at) || Date.now() - at < NOTE_WITHIN_MS
+    const fullRefund = n.status === 'refunded' && !r.exchange
+    if (!convId || !recent || fullRefund) continue
+    try {
+      const { data: dup } = await db.from('messages').select('id').eq('conversation_id', convId).eq('metadata->>prexty_refund', r.key).limit(1)
+      if (dup?.length) continue
+      await db.from('messages').insert({
+        conversation_id: convId, company_id: companyId, sender_type: 'system', content: text, is_read: true,
+        metadata: { prexty_refund: r.key, order_id: n.externalId, amount: r.amount, exchange: r.exchange },
+      })
+    } catch {}
+  }
 }
