@@ -7,7 +7,7 @@
 // Moved out of app/admin/inbox/page.tsx unchanged. Its names come from the
 // inbox controller through useInbox().
 
-import { prextyCanComplete, prextyAwaitsPayment } from '@/lib/prexty-order-stage'
+import { prextyCanComplete, prextyAwaitsPayment, prextyStageLabel } from '@/lib/prexty-order-stage'
 import CustomerMatchCard from '@/components/CustomerMatchCard'
 import { supabase } from '@/lib/supabase'
 import AddressAutocomplete from '@/components/AddressAutocomplete'
@@ -1070,14 +1070,19 @@ export default function ContactPanelBody() {
                       // The short name (suburb) fits the narrow card; the full one is in the tooltip.
                       const shop = pos.isPos ? (shopLoc?.suburb || shopLoc?.label || pos.outlet) : ''
                       const st = String(o.status || '').toLowerCase()
-                      const tone = st === 'completed' ? ['#dcfce7', '#059669'] : st === 'processing' ? ['#dbeafe', '#2563eb'] : st === 'cancelled' || st === 'failed' ? ['#fee2e2', '#dc2626'] : st === 'refunded' ? ['#f3e8ff', '#7c3aed'] : ['#fef3c7', '#d97706']
+                      // A Prexty online order names its own stage: "completed" in
+                      // WooCommerce's words also covers one that's only dispatched.
+                      const stageLabel = o.prexty_stage ? prextyStageLabel(o.prexty_stage, st) : null
+                      const tone = stageLabel && o.prexty_stage !== 'completed'
+                        ? (o.prexty_stage === 'dispatched' ? ['#e0f2fe', '#0369a1'] : /^ready_/.test(String(o.prexty_stage)) ? ['#fef3c7', '#b45309'] : o.prexty_stage === 'pending_payment' ? ['#fef3c7', '#d97706'] : ['#dbeafe', '#2563eb'])
+                        : st === 'completed' ? ['#dcfce7', '#059669'] : st === 'processing' ? ['#dbeafe', '#2563eb'] : st === 'cancelled' || st === 'failed' ? ['#fee2e2', '#dc2626'] : st === 'refunded' ? ['#f3e8ff', '#7c3aed'] : ['#fef3c7', '#d97706']
                       const date = o.order_date ? new Date(o.order_date).toLocaleDateString('en-AU') : ''
                       return (
                         <>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
                               <span className="pt-order-n">#{onum}</span>
-                              <span className="pt-status" style={{ background: tone[0], color: tone[1] }}>{o.status}</span>
+                              <span className="pt-status" style={{ background: tone[0], color: tone[1] }}>{stageLabel || o.status}</span>
                             </span>
                             <span className="pt-order-total">${(parseFloat(o.total) || 0).toFixed(2)}</span>
                           </div>
