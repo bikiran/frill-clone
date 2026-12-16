@@ -14,6 +14,7 @@ import { prextyOnlineOrder } from '@/lib/prexty-orders'
 import { upsertRegisterSale, saleWord, saleAlertTitle, registerRefundNotes } from '@/lib/prexty-sales'
 import type { PrextyRefund } from '@/lib/prexty-orders'
 import { logEnquiryReopened } from '@/lib/conversation-timeline'
+import { prextyCustomerMessages } from '@/lib/prexty-messages'
 
 export const dynamic = 'force-dynamic'
 
@@ -159,6 +160,12 @@ export async function POST(req: NextRequest) {
     const who = await resolveCompany(db, req)
     if (!who) return NextResponse.json({ ok: false, reason: 'Unrecognised Prexty webhook token/key' }, { status: 401 })
     const companyId = who.companyId
+
+    // Prexty's order panel reading the customer's latest messages
+    // (lib/prexty-messages). Read-only, so not logged as a delivery.
+    if (evt === 'customer.messages') {
+      return NextResponse.json(await prextyCustomerMessages(db, companyId, body))
+    }
 
     // Customer created/updated in Prexty → upsert a Colvy contact (no order).
     if (evt.includes('customer') && !evt.includes('order')) {
