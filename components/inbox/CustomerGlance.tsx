@@ -15,6 +15,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import PrextyMark from '@/components/PrextyMark'
+import { posSaleInfo } from '@/lib/prexty-pos'
 
 type Payment = { id: string; amount: number; status: 'paid' | 'refunded'; date: string; label: string }
 
@@ -60,10 +61,25 @@ async function loadPayments(companyId: string, contactId: string): Promise<Payme
   return out.sort((a, b) => (b.date || '').localeCompare(a.date || ''))
 }
 
-/** Where an order came from, as a small mark: Prexty (in store), Shopify or WooCommerce. */
+/**
+ * Where an order came from, as a small mark: Prexty (a register sale, or
+ * WooCommerce's copy of one, as the contact panel tells them; or a Prexty
+ * online store order), Shopify or WooCommerce. A Prexty online order carries
+ * a woo_order_id too ("prexty-<id>"), so Prexty is asked first.
+ */
+export function orderSource(o: any): { kind: 'in_store' | 'prexty' | 'shopify' | 'woocommerce'; saleId?: string } | null {
+  const pos = o?.pos_source === 'prexty' ? { isPos: true, saleId: o.pos_sale_id || '' } : posSaleInfo(o)
+  if (pos.isPos) return { kind: 'in_store', saleId: pos.saleId }
+  if (o?._channel === 'prexty') return { kind: 'prexty' }
+  if (o?._channel === 'shopify') return { kind: 'shopify' }
+  return o?.woo_order_id != null || o?._live ? { kind: 'woocommerce' } : null
+}
+
 function SourceMark({ o }: { o: any }) {
-  if (o.pos_source === 'prexty') return <PrextyMark size={13} title={`In store${o.pos_sale_id ? ` · ${o.pos_sale_id}` : ''}`} />
-  const src = o._channel === 'shopify' ? ['/logos/shopify.svg', 'Shopify order'] : o.woo_order_id != null || o._live ? ['/logos/woocommerce.svg', 'Online store order'] : null
+  const from = orderSource(o)
+  if (from?.kind === 'in_store') return <PrextyMark size={13} title={`In store${from.saleId ? ` · ${from.saleId}` : ''}`} />
+  if (from?.kind === 'prexty') return <PrextyMark size={13} title="Prexty online store order" />
+  const src = from?.kind === 'shopify' ? ['/logos/shopify.svg', 'Shopify order'] : from?.kind === 'woocommerce' ? ['/logos/woocommerce.svg', 'WooCommerce order'] : null
   // eslint-disable-next-line @next/next/no-img-element
   return src ? <img src={src[0]} alt={src[1]} title={src[1]} width={13} height={13} style={{ width: 13, height: 13, objectFit: 'contain', flexShrink: 0 }} /> : null
 }
