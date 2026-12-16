@@ -50,7 +50,7 @@ import { Contact, Conversation, Highlight, INBOX_HOUR12, Icon, Message, THREAD_P
 import { composerSubject } from '@/lib/email-subject'
 import { GATED, replyNeedsInbox } from '@/lib/plan-gate'
 import { splitPosCopies } from '@/lib/pos-sale-key'
-import { phoneKey } from '@/lib/phone'
+import { phoneKey, emailKey, ilikeExact, exactEmailRow } from '@/lib/phone'
 import { formatPhone } from '@/lib/command-centre'
 import { colvyMatchesSearch } from '@/lib/colvy-search'
 import { prextyImages as fetchPrextyImages } from '@/lib/prexty-images-client'
@@ -2340,6 +2340,41 @@ export function useInboxController() {
     if (!contactId || deepContactRef.current === contactId) return
     deepContactRef.current = contactId
     openContactDeepLink(contactId, params.get('channel'))
+  }, [companyId, user, openContactDeepLink])
+
+  // ?email=<address>&phone=<mobile>: Prexty's "Open in Colvy" button on an
+  // order. Prexty doesn't know Colvy's contact ids, so the customer is found
+  // the way Prexty's webhook files them (email, else the last 9 digits of the
+  // mobile), in this workspace only, and their conversation is opened.
+  useEffect(() => {
+    if (!companyId || !user || typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('contact')) return
+    const email = emailKey(params.get('email'))
+    const phone = phoneKey(params.get('phone'))
+    const key = `${email}|${phone}`
+    if ((!email && phone.length < 9) || deepContactRef.current === key) return
+    deepContactRef.current = key
+    ;(async () => {
+      let ct: any = null
+      try {
+        if (email) {
+          const { data } = await (supabase as any).from('contacts').select('id, email')
+            .eq('company_id', companyId).ilike('email', ilikeExact(email)).limit(5)
+          ct = exactEmailRow(data, email)
+        }
+        if (!ct && phone.length >= 9) {
+          // Stored as typed ("0412 345 678", "+61412345678"): any characters
+          // between the digits, then the exact last 9 digits kept.
+          const { data } = await (supabase as any).from('contacts').select('id, phone')
+            .eq('company_id', companyId).ilike('phone', '%' + phone.split('').join('%')).limit(20)
+          ct = (data || []).find((c: any) => phoneKey(c.phone) === phone) || null
+        }
+      } catch {}
+      if (ct?.id) { deepContactRef.current = ct.id; openContactDeepLink(ct.id, null); return }
+      try { window.history.replaceState(null, '', '/admin/inbox') } catch {}
+      alertDialog({ title: 'No conversation yet', message: 'Colvy has no customer with this email or mobile yet.' })
+    })()
   }, [companyId, user, openContactDeepLink])
 
   // Live "open in inbox" — the in-call panel and other persistent UI fire this
