@@ -15,6 +15,7 @@ import { upsertRegisterSale, saleWord, saleAlertTitle, registerRefundNotes } fro
 import type { PrextyRefund } from '@/lib/prexty-orders'
 import { logEnquiryReopened } from '@/lib/conversation-timeline'
 import { prextyCustomerMessages } from '@/lib/prexty-messages'
+import { prextyMemberCode } from '@/lib/prexty-member'
 
 export const dynamic = 'force-dynamic'
 
@@ -165,6 +166,13 @@ export async function POST(req: NextRequest) {
     // (lib/prexty-messages). Read-only, so not logged as a delivery.
     if (evt === 'customer.messages') {
       return NextResponse.json(await prextyCustomerMessages(db, companyId, body))
+    }
+
+    // Prexty's member sign-up: text the 6-digit code (lib/prexty-member). The
+    // code itself is never logged.
+    if (evt === 'member.code') {
+      await logWebhookEvent({ source: 'prexty', eventType: evt, companyId, payload: { to: phoneKey(String(body?.to || '')) ? `…${phoneKey(String(body?.to || '')).slice(-3)}` : null } })
+      return NextResponse.json(await prextyMemberCode(db, companyId, body, { origin: new URL(req.url).origin }))
     }
 
     // Customer created/updated in Prexty → upsert a Colvy contact (no order).
