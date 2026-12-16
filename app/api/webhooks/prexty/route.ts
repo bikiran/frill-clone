@@ -11,7 +11,8 @@ import { textReceipt } from '@/lib/receipt-text'
 import { phoneKey, toE164 } from '@/lib/phone'
 import { prextyCartAbandoned, prextyCartRecovered, prextyWaitlistJoin, prextyStockBack } from '@/lib/prexty-store'
 import { prextyOnlineOrder } from '@/lib/prexty-orders'
-import { upsertRegisterSale, saleWord, saleAlertTitle } from '@/lib/prexty-sales'
+import { upsertRegisterSale, saleWord, saleAlertTitle, registerRefundNotes } from '@/lib/prexty-sales'
+import type { PrextyRefund } from '@/lib/prexty-orders'
 import { logEnquiryReopened } from '@/lib/conversation-timeline'
 
 export const dynamic = 'force-dynamic'
@@ -252,13 +253,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, handled: false, reason: 'Nothing to attach: the sale has no id and no customer details' })
     }
 
-    // The sale as the Orders board keeps it (lib/prexty-sales).
+    // The sale as the Orders board keeps it (lib/prexty-sales), and the refunds and exchanges new to it.
+    const boardRefunds: { newRefunds?: PrextyRefund[] } = {}
     const boardSale = (contactId: string | null, conversationId: string | null) => upsertRegisterSale(db, companyId, {
       saleId: String(orderId || orderNo), saleNo: String(orderNo || orderId), word: saleWord(status),
       total: num(total), currency: currency ? String(currency) : null, createdAt: createdAt ? String(createdAt) : null,
       locationId: shopLoc, outlet: shopName || outletName || null, contactId, conversationId,
       name: custName, email, phone: phone ? String(phone) : null, items,
-    }, body).catch(() => null)
+    }, body, boardRefunds).catch(() => null)
 
     // A walk-in: on the Orders board, as WooCommerce's copy was, but no
     // customer to file it under and no alert.
@@ -460,6 +462,10 @@ export async function POST(req: NextRequest) {
     if (isSale) {
       boardId = await boardSale(contact?.id || null, conv.id)
       if (contact?.id && receiptId) { try { await db.from('prexty_receipts').update({ contact_id: contact.id }).eq('id', receiptId).eq('company_id', companyId) } catch {} }
+      // A part refund or an exchange at the register: a note where the sale's line is.
+      try {
+        await registerRefundNotes(db, companyId, { convId: prior?.conversation_id || conv.id, saleNo: String(orderNo || orderId), total: num(total), word: saleWord(status), body, fresh: boardRefunds.newRefunds || [] })
+      } catch (e: any) { console.error('[prexty] refund notes', e?.message || e) }
     }
 
     db.from('prexty_integrations').update({ last_synced_at: new Date().toISOString() }).eq('company_id', companyId).then(() => {}, () => {})
