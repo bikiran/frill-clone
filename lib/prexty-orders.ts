@@ -100,14 +100,15 @@ export function refundsOf(body: any): PrextyRefund[] {
   })).filter((r: PrextyRefund) => r.key)
 }
 
-const money2 = (n: number) => `$${(Number(n) || 0).toFixed(2)}`
-const itemList = (r: PrextyRefund) => r.items.map(i => `${i.name} ×${Number.isInteger(i.qty) ? i.qty : Number(i.qty.toFixed(3))}`).join(', ')
+export const money2 = (n: number) => `$${(Number(n) || 0).toFixed(2)}`
+export const itemList = (r: PrextyRefund) => r.items.map(i => `${i.name} ×${Number.isInteger(i.qty) ? i.qty : Number(i.qty.toFixed(3))}`).join(', ')
 
-/** The thread note for a part refund or a till exchange. */
-export function refundNote(n: Pick<NormalOrder, 'number' | 'total'>, r: PrextyRefund, refundedSoFar: number): string {
+/** The thread note for a part refund or a till exchange: an online order's, or (inStore) a register sale's. */
+export function refundNote(n: Pick<NormalOrder, 'number' | 'total'>, r: PrextyRefund, refundedSoFar: number, opts: { inStore?: boolean } = {}): string {
   const items = itemList(r)
-  if (r.exchange) return `🔄 Order #${n.number}: ${items || money2(r.amount)} exchanged in store${items ? ` (${money2(r.amount)})` : ''}.`
-  return `↩️ Order #${n.number}: ${money2(r.amount)} refunded in Prexty${items ? ` (${items})` : ''}. ${money2(refundedSoFar)} of ${money2(n.total)} refunded so far.`
+  const what = opts.inStore ? `In-store sale ${n.number}` : `Order #${n.number}`
+  if (r.exchange) return `🔄 ${what}: ${items || money2(r.amount)} exchanged ${opts.inStore ? 'at the register' : 'in store'}${items ? ` (${money2(r.amount)})` : ''}.`
+  return `↩️ ${what}: ${money2(r.amount)} refunded ${opts.inStore ? 'at the register' : 'in Prexty'}${items ? ` (${items})` : ''}. ${money2(refundedSoFar)} of ${money2(n.total)} refunded so far.`
 }
 
 /** Insert or refresh the order on the Orders board. Returns the orders.id. */

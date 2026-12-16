@@ -258,6 +258,61 @@ console.log('A sale refunded later')
   ok(sends.length === 0 && emails.length === 0 && customerMessages().length === 0, 'nothing sent to the customer', { sends, emails })
 }
 
+const refundRow = (key, amount, over = {}) => ({ key, at: new Date().toISOString(), amount, exchange: false, till: true, items: [{ name: 'Test Plant', qty: 1 }], ...over })
+const notes = () => tables.messages.filter(m => m.metadata?.prexty_refund)
+const history = type => tables.order_events.filter(e => e.type === type)
+
+console.log('Refunded at the register: part, then the rest')
+{
+  fresh()
+  await post(sale({ refunded_total: 0, refunds: [] }))
+  const r1 = refundRow('R51700', 29.95)
+  const r = await post(sale({ refunded_total: 29.95, refunds: [r1] }))
+  ok(r.ok && r.alerted === false && alerts().length === 1, 'a part refund: no second team alert', { r, alerts: alerts().map(a => a.message) })
+  const b = board()[0]
+  ok(b.status === 'shipped' && b.payment_status === 'paid' && b.metadata.prexty.refunded === 29.95 && b.metadata.prexty.refunds.length === 1 && b.metadata.prexty.refunds[0].key === 'R51700' && b.metadata.prexty.admin_url && b.metadata.prexty.in_store, 'the board: still done at the counter, $29.95 refunded (the card shows “Partially refunded”)', { status: b.status, meta: b.metadata })
+  ok(history('refunded').length === 1 && history('refunded')[0].detail === 'Refunded $29.95 at the register · Test Plant ×1 · R51700' && history('refunded')[0].order_id === b.id, 'in the sale’s history', tables.order_events)
+  const conv = tables.conversations[0]
+  ok(notes().length === 1 && notes()[0].conversation_id === conv.id && notes()[0].sender_type === 'system' && notes()[0].content === '↩️ In-store sale R51621: $29.95 refunded at the register (Test Plant ×1). $29.95 of $59.90 refunded so far.', 'a note in the customer’s conversation', notes().map(m => m.content))
+  ok(lines().length === 1 && !/refunded/.test(lines()[0].content), 'the sale’s line stays as it was', lines().map(m => m.content))
+  ok(sends.length === 0 && emails.length === 0 && customerMessages().length === 0, 'nothing sent to the customer', { sends, emails })
+
+  await post(sale({ refunded_total: 29.95, refunds: [r1] }))
+  ok(notes().length === 1 && history('refunded').length === 1, 'sent again: once')
+
+  const r2 = await post(sale({ status: 'refunded', refunded_total: 59.9, refunds: [r1, refundRow('R51701', 29.95)] }))
+  ok(r2.alerted === true && alerts().length === 2 && /In-store sale R51621 refunded/.test(alerts()[1].message || ''), 'all of it: the team hears it’s refunded', alerts().map(a => a.message))
+  ok(board()[0].status === 'refunded' && board()[0].metadata.prexty.refunded === 59.9 && lines()[0].content.includes('refunded'), 'the board and the line say refunded', { b: board()[0].status, line: lines()[0].content })
+  ok(history('refunded').length === 2 && notes().length === 1, 'the last refund in the history, without a second note', { h: history('refunded').map(e => e.detail), n: notes().length })
+  ok(sends.length === 0 && emails.length === 0 && customerMessages().length === 0, 'still nothing sent to the customer')
+}
+
+console.log('Exchanged at the register')
+{
+  fresh()
+  await post(sale())
+  const r = await post(sale({ refunded_total: 0, refunds: [refundRow('R51702', 29.95, { exchange: true })] }))
+  ok(r.alerted === false && notes().length === 1 && notes()[0].content === '🔄 In-store sale R51621: Test Plant ×1 exchanged at the register ($29.95).', 'noted as an exchange, no alert', { r, notes: notes().map(m => m.content) })
+  ok(history('exchanged').length === 1 && history('exchanged')[0].detail === 'Exchanged at the register · Test Plant ×1 · R51702' && board()[0].metadata.prexty.refunded === 0, 'in the history as an exchange; nothing refunded', { h: tables.order_events, meta: board()[0].metadata })
+}
+
+console.log('A walk-in sale refunded')
+{
+  fresh()
+  const walkIn = { id: '9052', invoice_no: 'R51622', customer: { id: null, name: null, mobile: null, email: null } }
+  await post(sale(walkIn))
+  await post(sale({ ...walkIn, refunded_total: 29.95, refunds: [refundRow('R51703', 29.95)] }))
+  ok(board()[0].metadata.prexty.refunded === 29.95 && history('refunded').length === 1 && notes().length === 0 && tables.conversations.length === 0, 'on the board and in its history; no conversation to note it in', { meta: board()[0].metadata, h: history('refunded').length })
+}
+
+console.log('A sale from a Prexty that doesn’t send refunds')
+{
+  fresh()
+  await post(sale({ refunded_total: 29.95, refunds: [refundRow('R51704', 29.95)] }))
+  await post(sale())
+  ok(board()[0].metadata.prexty.refunds.length === 1 && board()[0].metadata.prexty.refunded === 29.95 && history('refunded').length === 1, 'what the board knew stays', board()[0].metadata)
+}
+
 console.log('A customer the team already talks to')
 {
   fresh()
