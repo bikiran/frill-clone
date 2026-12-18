@@ -2,8 +2,10 @@
 
 import { authFetch } from '@/lib/auth-fetch'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { supabase } from '@/lib/supabase'
 import { orderAge } from '@/lib/orders'
+import BulkMessageModal from '@/components/orders/BulkMessageModal'
 
 /**
  * Out of Stock List — every order line staff flagged as out of stock, grouped
@@ -14,6 +16,10 @@ import { orderAge } from '@/lib/orders'
  * been cancelled — the list reads each referenced order's live status, so a
  * fulfilled order clears itself without anyone touching the flag. Done rows
  * render struck through and are hidden by default (a filter reveals them).
+ *
+ * Tick orders (or Select all, after filtering by product or SKU) and press
+ * Message customers to tell everyone waiting about it in one go
+ * (components/orders/BulkMessageModal, with {items}: what each is waiting on).
  */
 
 type Alert = {
@@ -38,11 +44,13 @@ type Alert = {
 const TERMINAL = new Set(['shipped', 'cancelled'])
 
 export default function OutOfStockModal({
-  companyId, accent, locations = [], onClose, onOpenOrder,
+  companyId, accent, locations = [], senderName, onClose, onOpenOrder,
 }: {
   companyId: string
   accent?: string
   locations?: { id: string; name: string }[]
+  /** Who the messages are from (Message customers). */
+  senderName?: string
   onClose: () => void
   onOpenOrder?: (orderId: string) => void
 }) {
@@ -60,6 +68,10 @@ export default function OutOfStockModal({
   const [locFilter, setLocFilter] = useState<string>('all')
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<'oldest' | 'newest' | 'customer'>('oldest')
+  // Orders ticked to message, and the ones being messaged now.
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [messaging, setMessaging] = useState<string[] | null>(null)
+  const [sentNote, setSentNote] = useState('')
 
   const load = useCallback(async () => {
     if (!companyId) return
@@ -178,6 +190,17 @@ export default function OutOfStockModal({
     return list
   }, [filtered, sort])
 
+  // Only what's on screen counts: a ticked order a filter now hides isn't messaged.
+  const shownIds = useMemo(() => groups.map(g => g.order.order_id), [groups])
+  const pickedShown = useMemo(() => shownIds.filter(id => picked.has(id)), [shownIds, picked])
+  const allPicked = shownIds.length > 0 && pickedShown.length === shownIds.length
+  const togglePick = (id: string) => setPicked(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const toggleAll = () => setPicked(prev => {
+    const n = new Set(prev)
+    if (allPicked) shownIds.forEach(id => n.delete(id)); else shownIds.forEach(id => n.add(id))
+    return n
+  })
+
   const pendingCount = useMemo(() => alerts.filter(a => !isDone(a)).length, [alerts, isDone])
   const totalUnits = useMemo(() => filtered.reduce((n, a) => n + (Number(a.quantity) || 1), 0), [filtered])
 
@@ -247,6 +270,8 @@ export default function OutOfStockModal({
                 <div style={{ padding: '10px 14px', background: 'color-mix(in srgb, var(--slate) 4%, transparent)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <input type="checkbox" checked={picked.has(order.order_id)} onChange={() => togglePick(order.order_id)}
+                        aria-label={`Select order ${order.order_number || ''} to message`} style={{ width: 16, height: 16, margin: 0, accentColor: ACCENT, cursor: 'pointer' }} />
                       <button type="button" onClick={() => { onOpenOrder?.(order.order_id); onClose() }} title="Open order"
                         style={{ fontSize: 13.5, fontWeight: 800, color: ACCENT, background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}>#{order.order_number || '—'}</button>
                       <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>{order.customer_name || 'Customer'}</span>
@@ -299,9 +324,32 @@ export default function OutOfStockModal({
 
         {/* Footer */}
         {!loading && groups.length > 0 && (
-          <div style={{ padding: '10px 20px', borderTop: '1px solid var(--border)', fontSize: 12, color: 'var(--slate)', display: 'flex', justifyContent: 'space-between' }}>
-            <span>{groups.length} order{groups.length === 1 ? '' : 's'} · {filtered.length} line{filtered.length === 1 ? '' : 's'} · {totalUnits} unit{totalUnits === 1 ? '' : 's'}</span>
+          <div style={{ padding: '10px 20px', borderTop: '1px solid var(--border)', fontSize: 12, color: 'var(--slate)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, color: 'var(--ink)', cursor: 'pointer' }}>
+                <input type="checkbox" checked={allPicked} onChange={toggleAll} style={{ width: 16, height: 16, margin: 0, accentColor: ACCENT, cursor: 'pointer' }} />
+                {allPicked ? 'Clear' : 'Select all'}
+              </label>
+              <span>{groups.length} order{groups.length === 1 ? '' : 's'} · {filtered.length} line{filtered.length === 1 ? '' : 's'} · {totalUnits} unit{totalUnits === 1 ? '' : 's'}</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              {sentNote && <span role="status" style={{ color: '#15803d', fontWeight: 700 }}>{sentNote}</span>}
+              <button type="button" disabled={!pickedShown.length} onClick={() => { setSentNote(''); setMessaging(pickedShown) }}
+                title={pickedShown.length ? undefined : 'Tick the orders to message'}
+                style={{ padding: '7px 12px', borderRadius: 9, border: 'none', background: ACCENT, color: '#fff', fontSize: 12.5, fontWeight: 700, cursor: pickedShown.length ? 'pointer' : 'not-allowed', opacity: pickedShown.length ? 1 : 0.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+                Message customers{pickedShown.length ? ` (${pickedShown.length} order${pickedShown.length === 1 ? '' : 's'})` : ''}
+              </button>
+            </div>
           </div>
+        )}
+
+        {/* Over the list, on the page itself; its clicks stop at this card so the list stays open. */}
+        {messaging && typeof document !== 'undefined' && createPortal(
+          <BulkMessageModal variant="out_of_stock" companyId={companyId} orderIds={messaging} senderName={senderName || 'Team'} accent={ACCENT}
+            onClose={() => setMessaging(null)}
+            onDone={(m: string) => { setSentNote(m); setPicked(new Set()) }} />,
+          document.body,
         )}
       </div>
     </div>

@@ -1,8 +1,9 @@
 'use client'
 
-// "Message customers" for the orders picked on the Orders page: write one
-// message, see who gets it and how, then send it — one per customer, into
-// their conversation (app/api/orders/message, lib/order-bulk-message).
+// "Message customers" for the orders picked on the Orders page or in the Out of
+// Stock List: write one message, see who gets it and how, then send it — one
+// per customer, into their conversation (app/api/orders/message,
+// lib/order-bulk-message).
 
 import { useMemo, useRef, useState } from 'react'
 import { authFetch } from '@/lib/auth-fetch'
@@ -13,12 +14,22 @@ type Result = { key: string; name: string; orderNumbers: string[]; status: 'sent
 type Preview = { recipients: Recipient[]; counts: { customers: number; orders: number; sms: number; email: number; skipped: number }; segments: number }
 
 // Plain apostrophes: a curly one makes a text Unicode, and each part holds 70 characters instead of 160.
-const TEMPLATES: [string, string][] = [
-  ['Delayed', "Hi {name}, your order #{order} is taking longer than expected. We'll let you know as soon as it's on its way. Sorry for the wait! {business}"],
-  ['Ready to collect', 'Hi {name}, your order #{order} is ready to collect. See you soon! {business}'],
-  ['On its way', 'Hi {name}, your order #{order} is on its way. Thanks for shopping with {business}!'],
-]
+const DELAYED: [string, string] = ['Delayed', "Hi {name}, your order #{order} is taking longer than expected. We'll let you know as soon as it's on its way. Sorry for the wait! {business}"]
+const TEMPLATES: Record<'orders' | 'out_of_stock', [string, string][]> = {
+  orders: [
+    DELAYED,
+    ['Ready to collect', 'Hi {name}, your order #{order} is ready to collect. See you soon! {business}'],
+    ['On its way', 'Hi {name}, your order #{order} is on its way. Thanks for shopping with {business}!'],
+  ],
+  out_of_stock: [
+    ['Waiting on stock', "Hi {name}, sorry, we're waiting on stock for {items} from your order #{order}. We'll let you know as soon as it arrives. {business}"],
+    ['Stock arrived', "Good news {name}! The stock for your order #{order} ({items}) has arrived, and we'll get it on its way soon. {business}"],
+    DELAYED,
+  ],
+}
 const VARIABLES: [string, string][] = [['{name}', 'First name'], ['#{order}', 'Order number'], ['{total}', 'Order total'], ['{status}', 'Status'], ['{tracking}', 'Tracking'], ['{business}', 'Business']]
+// What's flagged out of stock on each order ("2 x Fluval 307 and API Stress Coat").
+const ITEMS: [string, string] = ['{items}', 'Out-of-stock items']
 const PER_CALL = 8
 const MAX_ORDERS = 200
 // As lib/order-bulk-message MAX_BULK_TEXT (that file is server only).
@@ -26,16 +37,20 @@ const MAX_TEXT = 5000
 const n = (x: number) => x.toLocaleString('en-AU')
 const newBatch = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `b${Date.now()}${Math.random().toString(36).slice(2, 10)}`)
 
-export default function BulkMessageModal({ companyId, orderIds, senderName, accent, onClose, onDone }: {
+export default function BulkMessageModal({ companyId, orderIds, senderName, accent, variant = 'orders', onClose, onDone }: {
   companyId: string
   orderIds: string[]
   senderName: string
   accent?: string
+  /** Opened from the Out of Stock List: its own starter messages, and {items}. */
+  variant?: 'orders' | 'out_of_stock'
   onClose: () => void
   onDone?: (summary: string) => void
 }) {
   const ACCENT = accent || 'var(--coral)'
-  const [text, setText] = useState(TEMPLATES[0][1])
+  const templates = TEMPLATES[variant]
+  const variables = variant === 'out_of_stock' ? [VARIABLES[0], VARIABLES[1], ITEMS, ...VARIABLES.slice(2)] : VARIABLES
+  const [text, setText] = useState(templates[0][1])
   const [channel, setChannel] = useState<'auto' | 'sms' | 'email'>('auto')
   const [step, setStep] = useState<'compose' | 'review' | 'sending' | 'done'>('compose')
   const [busy, setBusy] = useState(false)
@@ -48,7 +63,7 @@ export default function BulkMessageModal({ companyId, orderIds, senderName, acce
   const batch = useRef(newBatch())
   const area = useRef<HTMLTextAreaElement>(null)
   // About as long as it comes out, with a name or number in place of each {…}.
-  const filled = useMemo(() => text.replace(/\{[a-z_]+\}/g, 'xxxxxxxxxx'), [text])
+  const filled = useMemo(() => text.replace(/\{items\}/g, 'x'.repeat(30)).replace(/\{[a-z_]+\}/g, 'xxxxxxxxxx'), [text])
   const sms = useMemo(() => analyseSms(filled), [filled])
   const tooLongToText = filled.length > SMS_MAX_CHARS
 
@@ -137,7 +152,7 @@ export default function BulkMessageModal({ companyId, orderIds, senderName, acce
         <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
           {step === 'compose' && <>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {TEMPLATES.map(([label, t]) => <button key={label} type="button" style={{ ...chip, ...(text === t ? { borderColor: ACCENT, color: ACCENT } : {}) }} onClick={() => setText(t)}>{label}</button>)}
+              {templates.map(([label, t]) => <button key={label} type="button" style={{ ...chip, ...(text === t ? { borderColor: ACCENT, color: ACCENT } : {}) }} onClick={() => setText(t)}>{label}</button>)}
             </div>
             <div>
               <label htmlFor="bm-text" style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: 'var(--ink)', marginBottom: 6 }}>Message</label>
@@ -145,7 +160,7 @@ export default function BulkMessageModal({ companyId, orderIds, senderName, acce
                 style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 12, border: '1px solid var(--border)', fontSize: 14, lineHeight: 1.45, color: 'var(--ink)', background: 'var(--card,#fff)', resize: 'vertical', fontFamily: 'inherit' }} />
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
                 <span style={{ fontSize: 12, color: 'var(--slate)' }}>Insert:</span>
-                {VARIABLES.map(([v, label]) => <button key={v} type="button" style={chip} onClick={() => insert(v)} title={v}>{label}</button>)}
+                {variables.map(([v, label]) => <button key={v} type="button" style={chip} onClick={() => insert(v)} title={v}>{label}</button>)}
               </div>
               {tooLongToText ? (
                 <p style={{ margin: '8px 0 0', fontSize: 12, color: '#b45309' }}>
