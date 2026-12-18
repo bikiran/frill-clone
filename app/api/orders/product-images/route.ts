@@ -2,6 +2,7 @@ import { requireCompanyAccess } from '@/lib/company-access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { WooCommerceService } from '@/lib/woocommerce-service'
+import { productImagesForSkus } from '@/lib/product-images'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,17 +23,20 @@ async function wooFor(companyId: string) {
   return new WooCommerceService({ companyId, storeUrl: integ.store_url, consumerKey: integ.consumer_key, consumerSecret: integ.consumer_secret } as any)
 }
 
-// POST { companyId, skus: string[] } → { images: { [sku]: url } }
-// Resolves product images by SKU from WooCommerce (order line items rarely carry
-// them). Used to backfill thumbnails on the Out of Stock list.
+// POST { companyId, skus: string[], broken?: string[] } → { images: { [sku]: url } }
+// A product photo for each SKU from wherever the business has one: its order
+// lines, its Shopify and WooCommerce products, Prexty, the live WooCommerce
+// store (lib/product-images). `broken`: photos that didn't load, never given
+// again. Used to fill the Out of Stock List's thumbnails.
 export async function POST(req: NextRequest) {
   try {
-    const { companyId, skus } = await req.json()
+    const { companyId, skus, broken } = await req.json()
     if (!companyId || !Array.isArray(skus) || skus.length === 0) return NextResponse.json({ images: {} })
-    if (!(await requireCompanyAccess(req, admin(), companyId)).ok) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
-    const woo = await wooFor(companyId)
-    if (!woo) return NextResponse.json({ images: {} })
-    const images = await woo.imagesForSkus(skus.map(String))
+    const db = admin()
+    if (!(await requireCompanyAccess(req, db, companyId)).ok) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+    const images = await productImagesForSkus(db, companyId, skus, Array.isArray(broken) ? broken : [], {
+      woo: async (want) => { const woo = await wooFor(companyId); return woo ? woo.imagesForSkus(want) : {} },
+    })
     return NextResponse.json({ images })
   } catch (err: any) {
     return NextResponse.json({ error: err.message, images: {} }, { status: 500 })
