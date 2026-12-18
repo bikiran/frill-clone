@@ -37,6 +37,8 @@ export type BulkGroup = {
   email: string | null
   contactId: string | null
   conversationId: string | null
+  /** What they're waiting on: the lines flagged out of stock on these orders ({items}). */
+  items: string[]
 }
 
 const ORDER_COLS = 'id, order_number, customer_name, customer_email, customer_phone, contact_id, conversation_id, total, currency, status, tracking_number'
@@ -57,7 +59,7 @@ export function groupOrders(orders: BulkOrder[]): BulkGroup[] {
       g.phone ||= phone; g.email ||= email; g.conversationId ||= o.conversation_id || null; g.contactId ||= o.contact_id || null
       if (!g.name && o.customer_name) g.name = o.customer_name
     } else {
-      groups.set(key, { key, orders: [o], name: String(o.customer_name || '').trim(), phone, email, contactId: o.contact_id || null, conversationId: o.conversation_id || null })
+      groups.set(key, { key, orders: [o], name: String(o.customer_name || '').trim(), phone, email, contactId: o.contact_id || null, conversationId: o.conversation_id || null, items: [] })
     }
   }
   return Array.from(groups.values())
@@ -67,7 +69,9 @@ export function groupOrders(orders: BulkOrder[]): BulkGroup[] {
  * The message as this customer reads it. {name} first name, {full_name},
  * {order} the order number(s) ("#{order}" gives "#1150 and #1164"), {total}
  * what the orders came to, {status} where the first one is, {tracking} its
- * tracking number(s), {business} the business's name.
+ * tracking number(s), {items} what's out of stock on them ("2 x Fluval 307
+ * and API Stress Coat"; "your items" when nothing is flagged), {business}
+ * the business's name.
  */
 export function renderBulkText(template: string, g: BulkGroup, businessName: string): string {
   const numbers = g.orders.map(o => String(o.order_number || '').replace(/^#/, '').trim()).filter(Boolean)
@@ -84,16 +88,46 @@ export function renderBulkText(template: string, g: BulkGroup, businessName: str
     .replace(/\{total\}/g, money(total))
     .replace(/\{status\}/g, status)
     .replace(/\{tracking\}/g, tracking)
+    .replace(/\{items\}/g, list(g.items || []) || 'your items')
     .replace(/\{business\}/g, businessName)
     .replace(/[ \t]+\n/g, '\n').trim()
 }
 
+/**
+ * What each order is waiting on, for {items}: its lines flagged out of stock
+ * (the Out of Stock List), the ones still open, else all of them (a message
+ * sent just after they were resolved, "it's arrived"). "2 x Fluval 307".
+ */
+async function stockItems(db: any, companyId: string, groups: BulkGroup[]): Promise<void> {
+  const ids = groups.flatMap(g => g.orders.map(o => o.id))
+  let rows: any[] = []
+  try {
+    const { data } = await db.from('order_stock_alerts').select('order_id, product_name, quantity, status')
+      .eq('company_id', companyId).in('order_id', ids)
+    rows = data || []
+  } catch { return }
+  for (const g of groups) {
+    const qty = new Map<string, number>()
+    for (const o of g.orders) {
+      const mine = rows.filter(r => r.order_id === o.id && String(r.product_name || '').trim())
+      const open = mine.filter(r => r.status !== 'resolved')
+      for (const r of (open.length ? open : mine)) {
+        const name = String(r.product_name).trim()
+        qty.set(name, (qty.get(name) || 0) + Math.max(1, Number(r.quantity) || 1))
+      }
+    }
+    // A plain "x": "×" would make the text Unicode, with shorter SMS parts.
+    g.items = Array.from(qty, ([name, n]) => n > 1 ? `${n} x ${name}` : name)
+  }
+}
+
 /** The selected orders of this business, grouped by customer, with what each one's conversation adds. */
-async function loadGroups(db: any, companyId: string, orderIds: string[]): Promise<BulkGroup[]> {
+async function loadGroups(db: any, companyId: string, orderIds: string[], template = ''): Promise<BulkGroup[]> {
   const ids = Array.from(new Set(orderIds.map(String).filter(Boolean))).slice(0, MAX_BULK_ORDERS)
   if (!ids.length) return []
   const { data } = await db.from('orders').select(ORDER_COLS).eq('company_id', companyId).in('id', ids)
   const groups = groupOrders(((data || []) as BulkOrder[]).sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)))
+  if (/\{items\}/.test(template)) await stockItems(db, companyId, groups)
 
   // What an order lacks, from its conversation, as Send tracking does: the
   // thread's number (only if they may be texted on it) and the contact's email.
@@ -161,7 +195,7 @@ export type PlannedRecipient = {
 
 /** Who gets the message, how, and what each one reads. Nothing is sent. */
 export async function planBulkMessage(db: any, companyId: string, orderIds: string[], template: string, channel: BulkChannel = 'auto'): Promise<PlannedRecipient[]> {
-  const groups = await loadGroups(db, companyId, orderIds)
+  const groups = await loadGroups(db, companyId, orderIds, template)
   const biz = await businessName(db, companyId)
   const out: PlannedRecipient[] = []
   for (const g of groups) {
@@ -190,7 +224,7 @@ export async function sendBulkMessage(db: any, o: {
   companyId: string; orderIds: string[]; template: string; channel?: BulkChannel
   batchId: string; senderName?: string | null; uid?: string | null; origin: string
 }): Promise<SentResult[]> {
-  const groups = await loadGroups(db, o.companyId, o.orderIds)
+  const groups = await loadGroups(db, o.companyId, o.orderIds, o.template)
   const biz = await businessName(db, o.companyId)
   const results: SentResult[] = []
 

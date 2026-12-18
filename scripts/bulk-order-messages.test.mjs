@@ -12,6 +12,7 @@
 //     tried again and its thread row brought up to date
 //   • at night a text is held for 9am (and the thread gets the order's number),
 //     a customer with an email is emailed instead
+//   • {items}: what each customer is waiting on, from the Out of Stock List
 //   • a long message (up to 5,000 characters): too long for a text (1,600), so
 //     customers with an email get it by email, the rest can't be reached
 //   • only the business's own staff, only its own orders, at most 200
@@ -301,6 +302,27 @@ console.log('A text that failed, tried again')
   const retry = await call({ companyId: CO, orderIds: ['o1', 'o2'], text: TEXT, batchId: 'batch-0002-test' })
   ok(retry.results?.[0]?.status === 'sent' && sends.length === 2, 'Try again: it goes this time', retry.results)
   ok(tables.messages.length === 1 && !tables.messages[0].metadata?.delivery_failed && tables.messages[0].delivery_channel === 'sms', 'the same thread row, now delivered (not a second copy)', tables.messages)
+}
+
+console.log('What they’re waiting on ({items})')
+{
+  fresh()
+  tables.order_stock_alerts = [
+    { id: 'a1', company_id: CO, order_id: 'o1', product_name: 'Fluval 307 Canister Filter', quantity: 1, status: 'pending' },
+    { id: 'a2', company_id: CO, order_id: 'o1', product_name: 'API Stress Coat 500ml', quantity: 1, status: 'resolved' },
+    { id: 'a3', company_id: CO, order_id: 'o2', product_name: 'Seachem Prime 250ml', quantity: 2, status: 'resolved' },
+    { id: 'a4', company_id: CO, order_id: 'o2', product_name: 'Seachem Prime 250ml', quantity: 1, status: 'resolved' },
+    { id: 'a5', company_id: OTHER_CO, order_id: 'o3', product_name: 'Someone else’s item', quantity: 1, status: 'pending' },
+  ]
+  const T = "Hi {name}, sorry, we're waiting on stock for {items} from your order #{order}. {business}"
+  const p = await call({ companyId: CO, orderIds: ['o1', 'o2', 'o3'], text: T, preview: true })
+  const jo = byName(p.recipients || [], 'Jo Citizen'), sam = byName(p.recipients || [], 'Sam Example')
+  ok(jo?.text === "Hi Jo, sorry, we're waiting on stock for Fluval 307 Canister Filter and 3 x Seachem Prime 250ml from your order #1150 and #1164. Reef Supply Test",
+    'Jo: the open line on #1150 (not the resolved one), and #1164’s lines (all resolved) added up', jo?.text)
+  ok(/waiting on stock for your items from/.test(sam?.text || ''), 'Sam: nothing flagged (another business’s flag ignored), so “your items”', sam?.text)
+  const o = (id, over = {}) => ({ id, order_number: id, customer_name: 'Kim', contact_id: 'k', total: 1, status: 'processing', ...over })
+  const g = groupOrders([o('9')])[0]
+  ok(renderBulkText('{items}', { ...g, items: ['A', '2 x B', 'C'] }, 'X') === 'A, 2 x B and C', 'listed as “A, 2 x B and C”')
 }
 
 console.log('A long message')

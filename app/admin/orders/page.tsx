@@ -1536,7 +1536,7 @@ export default function OrdersPage() {
       )}
 
       {showOOS && companyId && (
-        <OutOfStockModal companyId={companyId} accent={ACCENT} locations={locations}
+        <OutOfStockModal companyId={companyId} accent={ACCENT} locations={locations} senderName={me.name}
           onClose={() => { setShowOOS(false); if (companyId) loadOos(companyId) }}
           onOpenOrder={(id: string) => openOrder(id)} />
       )}
