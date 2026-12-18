@@ -21,6 +21,7 @@ import CreateOrderPanel from '@/components/CreateOrderPanel'
 import { PlatformLogo } from '@/components/StoreLogo'
 import OrderDraftsPanel, { useOrderDraftCount } from '@/components/OrderDraftsPanel'
 import OutOfStockModal from '@/components/OutOfStockModal'
+import BulkMessageModal from '@/components/orders/BulkMessageModal'
 import RefundOrderModal from '@/components/RefundOrderModal'
 import OrderHeadsUp from '@/components/orders/OrderHeadsUp'
 import EmptyScroll from '@/components/EmptyScroll'
@@ -269,6 +270,8 @@ export default function OrdersPage() {
   const [page, setPage] = useState(0)
   const [pageSize, setPageSize] = useState(25)
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  // The orders whose customers are being messaged, kept apart from the selection so it can change while the window is open.
+  const [messageIds, setMessageIds] = useState<string[] | null>(null)
   const [drawerId, setDrawerId] = useState<string | null>(null)
   const [tagMenuOpen, setTagMenuOpen] = useState(false)
   const [tagFilterOpen, setTagFilterOpen] = useState(false)
@@ -1240,6 +1243,7 @@ export default function OrdersPage() {
               )}
               {selCount === filtered.length && filtered.length > pageSize && <span className="ord-muted" style={{ fontSize: 13 }}>· all in filter</span>}
               <span className="ord-sep" />
+              <button type="button" className="ord-pill" onClick={() => setMessageIds([...selected])}><svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>Message customers</button>
               <button type="button" className="ord-pill dark" onClick={() => openPrint('packing_slip', [...selected])}><OrdIcon name="file" size={15} />Packing slips</button>
               <button type="button" className="ord-pill" onClick={() => openPrint('label', [...selected])}><OrdIcon name="printer" size={15} />Print labels</button>
               <select className="ord-select" aria-label="Assign" value="" onChange={e => { if (e.target.value) { assign([...selected], e.target.value === 'none' ? null : e.target.value); setSelected(new Set()) } }}>
@@ -1523,6 +1527,12 @@ export default function OrdersPage() {
           onClose={() => setShowDrafts(false)}
           onChanged={() => setDraftBump(b => b + 1)}
           onOpen={d => { setShowDrafts(false); setOpenDraft(d); setShowCreateOrder(true) }} />
+      )}
+
+      {messageIds && companyId && (
+        <BulkMessageModal companyId={companyId} orderIds={messageIds} senderName={me.name} accent={ACCENT}
+          onClose={() => setMessageIds(null)}
+          onDone={(m: string) => flash(m)} />
       )}
 
       {showOOS && companyId && (
@@ -2728,6 +2738,7 @@ function OrderDrawer({ order, companyId, me, team, locations, accent, allTags, t
     const t = String(ev?.type || '').toLowerCase(), d = String(ev?.detail || '').toLowerCase()
     const ic = (paths: React.ReactNode) => <svg {...I} width={13} height={13}>{paths}</svg>
     if (t === 'note_added') return { tone: 'amber', icon: ic(<><path d="M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z" /><path d="M15 3v6h6" /></>) }
+    if (t === 'message_sent') return { tone: 'accent', icon: ic(<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />) }
     if (t === 'outlet' || /assigned to .*(aquarium|store|shop|outlet)/.test(d)) return { tone: 'violet', icon: ic(<><path d="M3 9l1.5-5h15L21 9" /><path d="M4 9v11h16V9" /><path d="M9 20v-6h6v6" /></>) }
     if (t === 'assigned') return { tone: 'violet', icon: ic(<><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>) }
     if (t === 'refunded' || /refund/.test(d)) return { tone: 'orange', icon: ic(<><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></>) }
