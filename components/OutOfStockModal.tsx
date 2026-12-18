@@ -1,7 +1,7 @@
 'use client'
 
 import { authFetch } from '@/lib/auth-fetch'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { orderAge } from '@/lib/orders'
 
@@ -89,26 +89,40 @@ export default function OutOfStockModal({
     setLoading(false)
   }, [companyId])
 
-  // Resolve any missing product thumbnails by SKU from WooCommerce, show them,
-  // and cache them onto the alert rows so we don't look them up again. Fully
-  // background — never awaited by load(), so it can't slow the modal.
+  // Resolve missing product thumbnails by SKU from wherever the business has
+  // a photo (its order lines, Shopify, WooCommerce, Prexty: lib/product-images),
+  // show them, and cache them onto the alert rows so they aren't looked up
+  // again. A photo that fails to load (a store the business has left) is
+  // looked up again once, without it. Fully background — never awaited by
+  // load(), so it can't slow the modal.
+  const brokenRef = useRef<Set<string>>(new Set())
+  const retriedRef = useRef<Set<string>>(new Set())
   const backfillImages = useCallback(async (rows: Alert[]) => {
-    const needSkus = Array.from(new Set(rows.filter(r => !r.image_url && r.sku).map(r => r.sku as string)))
+    const missing = (r: Alert) => !!r.sku && (!r.image_url || brokenRef.current.has(r.image_url))
+    const needSkus = Array.from(new Set(rows.filter(missing).map(r => r.sku as string)))
     if (!needSkus.length || !companyId) return
     try {
       const res = await authFetch('/api/orders/product-images', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ companyId, skus: needSkus }),
+        body: JSON.stringify({ companyId, skus: needSkus, broken: Array.from(brokenRef.current) }),
       })
       const { images } = await res.json()
       if (!images || !Object.keys(images).length) return
-      setAlerts(prev => prev.map(a => (!a.image_url && a.sku && images[a.sku]) ? { ...a, image_url: images[a.sku] } : a))
+      const found = rows.filter(a => missing(a) && images[a.sku!])
+      const ids = new Set(found.map(a => a.id))
+      setAlerts(prev => prev.map(a => (ids.has(a.id) || (missing(a) && a.sku && images[a.sku])) ? { ...a, image_url: images[a.sku!] } : a))
       // Persist in parallel, best-effort, so the cache is warm next time.
-      await Promise.all(rows
-        .filter(a => !a.image_url && a.sku && images[a.sku])
+      await Promise.all(found
         .map(a => (supabase as any).from('order_stock_alerts').update({ image_url: images[a.sku!] }).eq('id', a.id).then(() => {}, () => {})))
     } catch {}
   }, [companyId])
+  // A saved photo that didn't load: hidden, and looked up again once for its SKU.
+  const photoFailed = useCallback((a: Alert, url: string) => {
+    brokenRef.current.add(url)
+    if (!a.sku || retriedRef.current.has(a.sku)) return
+    retriedRef.current.add(a.sku)
+    backfillImages([a])
+  }, [backfillImages])
   useEffect(() => { load() }, [load])
 
   // Manually resolve (restocked) or reopen a flag.
@@ -254,7 +268,7 @@ export default function OutOfStockModal({
                         <span style={{ flexShrink: 0, width: 8, height: 8, borderRadius: '50%', background: done ? '#9ca3af' : '#dc2626' }} />
                         <span style={{ position: 'relative', flexShrink: 0, width: 40, height: 40, borderRadius: 8, overflow: 'hidden', background: 'var(--peach)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', opacity: done ? 0.55 : 1 }}>
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--coral)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" /><line x1="8" y1="21" x2="16" y2="21" /></svg>
-                          {a.image_url && <img src={a.image_url} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} onError={(e: any) => { e.currentTarget.style.display = 'none' }} />}
+                          {a.image_url && !brokenRef.current.has(a.image_url) && <img key={a.image_url} src={a.image_url} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} onError={(e: any) => { e.currentTarget.style.display = 'none'; photoFailed(a, a.image_url!) }} />}
                         </span>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: done ? 'var(--slate)' : 'var(--ink)', textDecoration: done ? 'line-through' : 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.product_name || 'Item'}</p>
