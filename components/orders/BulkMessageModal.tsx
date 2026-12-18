@@ -6,7 +6,7 @@
 
 import { useMemo, useRef, useState } from 'react'
 import { authFetch } from '@/lib/auth-fetch'
-import { analyseSms } from '@/lib/sms-segments'
+import { analyseSms, SMS_MAX_CHARS } from '@/lib/sms-segments'
 
 type Recipient = { key: string; name: string; orderIds: string[]; orderNumbers: string[]; channel: 'sms' | 'email' | 'none'; reason: string; text: string }
 type Result = { key: string; name: string; orderNumbers: string[]; status: 'sent' | 'held' | 'failed' | 'skipped' | 'already'; channel: string | null; error: string | null; heldUntil: string | null }
@@ -21,6 +21,9 @@ const TEMPLATES: [string, string][] = [
 const VARIABLES: [string, string][] = [['{name}', 'First name'], ['#{order}', 'Order number'], ['{total}', 'Order total'], ['{status}', 'Status'], ['{tracking}', 'Tracking'], ['{business}', 'Business']]
 const PER_CALL = 8
 const MAX_ORDERS = 200
+// As lib/order-bulk-message MAX_BULK_TEXT (that file is server only).
+const MAX_TEXT = 5000
+const n = (x: number) => x.toLocaleString('en-AU')
 const newBatch = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `b${Date.now()}${Math.random().toString(36).slice(2, 10)}`)
 
 export default function BulkMessageModal({ companyId, orderIds, senderName, accent, onClose, onDone }: {
@@ -44,7 +47,10 @@ export default function BulkMessageModal({ companyId, orderIds, senderName, acce
   const [showList, setShowList] = useState(false)
   const batch = useRef(newBatch())
   const area = useRef<HTMLTextAreaElement>(null)
-  const sms = useMemo(() => analyseSms(text.replace(/\{[a-z_]+\}/g, 'xxxxxxxxxx')), [text])
+  // About as long as it comes out, with a name or number in place of each {…}.
+  const filled = useMemo(() => text.replace(/\{[a-z_]+\}/g, 'xxxxxxxxxx'), [text])
+  const sms = useMemo(() => analyseSms(filled), [filled])
+  const tooLongToText = filled.length > SMS_MAX_CHARS
 
   const insert = (v: string) => {
     const el = area.current
@@ -135,15 +141,21 @@ export default function BulkMessageModal({ companyId, orderIds, senderName, acce
             </div>
             <div>
               <label htmlFor="bm-text" style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: 'var(--ink)', marginBottom: 6 }}>Message</label>
-              <textarea id="bm-text" ref={area} value={text} onChange={e => setText(e.target.value)} rows={5} maxLength={1000}
+              <textarea id="bm-text" ref={area} value={text} onChange={e => setText(e.target.value)} rows={5} maxLength={MAX_TEXT}
                 style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 12, border: '1px solid var(--border)', fontSize: 14, lineHeight: 1.45, color: 'var(--ink)', background: 'var(--card,#fff)', resize: 'vertical', fontFamily: 'inherit' }} />
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
                 <span style={{ fontSize: 12, color: 'var(--slate)' }}>Insert:</span>
                 {VARIABLES.map(([v, label]) => <button key={v} type="button" style={chip} onClick={() => insert(v)} title={v}>{label}</button>)}
               </div>
-              <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--slate)' }}>
-                About {sms.segments} SMS part{sms.segments === 1 ? '' : 's'} per text{sms.encoding === 'UCS-2' ? ' (it has a character only some phones show, so parts are shorter)' : ''}. Names and numbers change the length a little.
-              </p>
+              {tooLongToText ? (
+                <p style={{ margin: '8px 0 0', fontSize: 12, color: '#b45309' }}>
+                  {n(text.length)} / {n(MAX_TEXT)} characters. That’s longer than one text can carry ({n(SMS_MAX_CHARS)}), so customers with an email get it by email, and anyone with only a mobile can’t be reached.
+                </p>
+              ) : (
+                <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--slate)' }}>
+                  {n(text.length)} / {n(MAX_TEXT)} characters · about {sms.segments} SMS part{sms.segments === 1 ? '' : 's'} per text{sms.encoding === 'UCS-2' ? ' (it has a character only some phones show, so parts are shorter)' : ''}. Names and numbers change the length a little.
+                </p>
+              )}
             </div>
             <div>
               <span style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: 'var(--ink)', marginBottom: 6 }}>Send by</span>
