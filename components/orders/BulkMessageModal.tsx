@@ -5,12 +5,15 @@
 // per customer, into their conversation (app/api/orders/message,
 // lib/order-bulk-message).
 
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { authFetch } from '@/lib/auth-fetch'
 import { analyseSms, SMS_MAX_CHARS } from '@/lib/sms-segments'
+import { confirmDialog } from '@/components/ConfirmDialog'
 
 type Recipient = { key: string; name: string; orderIds: string[]; orderNumbers: string[]; channel: 'sms' | 'email' | 'none'; reason: string; text: string }
 type Result = { key: string; name: string; orderNumbers: string[]; status: 'sent' | 'held' | 'failed' | 'skipped' | 'already'; channel: string | null; error: string | null; heldUntil: string | null }
+// A message the team saved (app/api/orders/message-templates), shared by everyone on it.
+type Saved = { id: string; title: string; body: string }
 type Preview = { recipients: Recipient[]; counts: { customers: number; orders: number; sms: number; email: number; skipped: number }; segments: number }
 
 // Plain apostrophes: a curly one makes a text Unicode, and each part holds 70 characters instead of 160.
@@ -60,6 +63,20 @@ export default function BulkMessageModal({ companyId, orderIds, senderName, acce
   const [done, setDone] = useState(0)
   const [total, setTotal] = useState(0)
   const [showList, setShowList] = useState(false)
+  // Saved templates: the team's, the one the message came from (to update or
+  // delete it), and the name being typed for a new one (null: not saving).
+  const [saved, setSaved] = useState<Saved[]>([])
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [naming, setNaming] = useState<string | null>(null)
+  const [tplBusy, setTplBusy] = useState(false)
+  const [tplNote, setTplNote] = useState<{ ok: boolean; text: string } | null>(null)
+  const active = saved.find(t => t.id === activeId) || null
+  useEffect(() => {
+    let live = true
+    authFetch(`/api/orders/message-templates?companyId=${encodeURIComponent(companyId)}`)
+      .then(r => r.ok ? r.json() : null).then(d => { if (live && d?.templates) setSaved(d.templates) }).catch(() => {})
+    return () => { live = false }
+  }, [companyId])
   const batch = useRef(newBatch())
   const area = useRef<HTMLTextAreaElement>(null)
   // About as long as it comes out, with a name or number in place of each {…}.
@@ -74,6 +91,42 @@ export default function BulkMessageModal({ companyId, orderIds, senderName, acce
     const next = text.slice(0, a) + v + text.slice(b)
     setText(next)
     requestAnimationFrame(() => { el.focus(); el.selectionStart = el.selectionEnd = a + v.length })
+  }
+
+  const templateCall = async (method: 'POST' | 'PATCH' | 'DELETE', body: Record<string, unknown>) => {
+    setTplBusy(true); setTplNote(null)
+    try {
+      const res = await authFetch('/api/orders/message-templates', {
+        method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ companyId, ...body }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) { setTplNote({ ok: false, text: d.error || 'That didn’t save.' }); return null }
+      return d
+    } catch (e: any) { setTplNote({ ok: false, text: e?.message || 'That didn’t save.' }); return null }
+    finally { setTplBusy(false) }
+  }
+  const saveNew = async () => {
+    const title = (naming || '').trim()
+    if (!title) { setTplNote({ ok: false, text: 'Give the template a name.' }); return }
+    const d = await templateCall('POST', { title, body: text, senderName })
+    if (!d?.template) return
+    setSaved(list => [...list, d.template]); setActiveId(d.template.id); setNaming(null)
+    setTplNote({ ok: true, text: `Saved “${d.template.title}” for your team.` })
+  }
+  const updateActive = async () => {
+    if (!active) return
+    const d = await templateCall('PATCH', { id: active.id, body: text })
+    if (!d?.template) return
+    setSaved(list => list.map(t => t.id === active.id ? d.template : t))
+    setTplNote({ ok: true, text: `Updated “${d.template.title}”.` })
+  }
+  const deleteActive = async () => {
+    if (!active) return
+    if (!(await confirmDialog({ title: `Delete “${active.title}”?`, message: 'It goes for everyone on your team. The message you’re writing stays here.', confirmLabel: 'Delete', tone: 'danger' }))) return
+    const d = await templateCall('DELETE', { id: active.id })
+    if (!d?.ok) return
+    setSaved(list => list.filter(t => t.id !== active.id)); setActiveId(null)
+    setTplNote({ ok: true, text: `Deleted “${active.title}”.` })
   }
 
   const review = async () => {
@@ -128,7 +181,9 @@ export default function BulkMessageModal({ companyId, orderIds, senderName, acce
     padding: '9px 16px', borderRadius: 10, fontSize: 13.5, fontWeight: 700, cursor: 'pointer',
     border: primary ? 'none' : '1px solid var(--border)', background: primary ? ACCENT : 'var(--card,#fff)', color: primary ? '#fff' : 'var(--ink)',
   })
-  const chip: React.CSSProperties = { padding: '4px 9px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--card,#fff)', fontSize: 12, fontWeight: 600, color: 'var(--ink)', cursor: 'pointer' }
+  // Border as longhands, so a chip switched off goes back to its own border colour
+  // (with the shorthand, React dropping an override's borderColor left it black).
+  const chip: React.CSSProperties = { padding: '4px 9px', borderRadius: 999, borderWidth: 1, borderStyle: 'solid', borderColor: 'var(--border)', background: 'var(--card,#fff)', fontSize: 12, fontWeight: 600, color: 'var(--ink)', cursor: 'pointer' }
   const tile = (n: number, label: string, tone = 'var(--ink)') => (
     <div style={{ flex: 1, minWidth: 92, padding: '10px 12px', borderRadius: 12, border: '1px solid var(--border)' }}>
       <div style={{ fontSize: 20, fontWeight: 800, color: tone }}>{n}</div>
@@ -151,8 +206,17 @@ export default function BulkMessageModal({ companyId, orderIds, senderName, acce
 
         <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
           {step === 'compose' && <>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {templates.map(([label, t]) => <button key={label} type="button" style={{ ...chip, ...(text === t ? { borderColor: ACCENT, color: ACCENT } : {}) }} onClick={() => setText(t)}>{label}</button>)}
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              {templates.map(([label, t]) => <button key={label} type="button" style={{ ...chip, ...(text === t && !activeId ? { borderColor: ACCENT, color: ACCENT } : {}) }}
+                onClick={() => { setText(t); setActiveId(null); setNaming(null); setTplNote(null) }}>{label}</button>)}
+              {saved.map(t => (
+                <button key={t.id} type="button" title={`Saved template: ${t.title}`}
+                  style={{ ...chip, display: 'inline-flex', alignItems: 'center', gap: 4, ...(activeId === t.id ? { borderColor: ACCENT, color: ACCENT } : {}) }}
+                  onClick={() => { setText(t.body); setActiveId(t.id); setNaming(null); setTplNote(null) }}>
+                  <svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" /></svg>
+                  {t.title}
+                </button>
+              ))}
             </div>
             <div>
               <label htmlFor="bm-text" style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: 'var(--ink)', marginBottom: 6 }}>Message</label>
@@ -162,6 +226,24 @@ export default function BulkMessageModal({ companyId, orderIds, senderName, acce
                 <span style={{ fontSize: 12, color: 'var(--slate)' }}>Insert:</span>
                 {variables.map(([v, label]) => <button key={v} type="button" style={chip} onClick={() => insert(v)} title={v}>{label}</button>)}
               </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
+                {naming === null ? <>
+                  <button type="button" style={{ ...chip, display: 'inline-flex', alignItems: 'center', gap: 4 }} disabled={tplBusy || !text.trim()}
+                    onClick={() => { setNaming(''); setTplNote(null) }}>
+                    <svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" /></svg>
+                    Save as template
+                  </button>
+                  {active && active.body !== text.trim() && <button type="button" style={chip} disabled={tplBusy || !text.trim()} onClick={updateActive}>Update “{active.title}”</button>}
+                  {active && <button type="button" style={{ ...chip, color: '#b91c1c' }} disabled={tplBusy} onClick={deleteActive}>Delete “{active.title}”</button>}
+                </> : <>
+                  <input autoFocus value={naming} onChange={e => setNaming(e.target.value)} maxLength={60} aria-label="Template name" placeholder="Name it, e.g. Christmas delay"
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); saveNew() } if (e.key === 'Escape') { e.stopPropagation(); setNaming(null) } }}
+                    style={{ flex: 1, minWidth: 160, padding: '6px 10px', borderRadius: 9, border: '1px solid var(--border)', fontSize: 13, color: 'var(--ink)', background: 'var(--card,#fff)', fontFamily: 'inherit' }} />
+                  <button type="button" style={{ ...chip, borderColor: ACCENT, color: ACCENT }} disabled={tplBusy} onClick={saveNew}>{tplBusy ? 'Saving…' : 'Save'}</button>
+                  <button type="button" style={chip} disabled={tplBusy} onClick={() => setNaming(null)}>Cancel</button>
+                </>}
+              </div>
+              {tplNote && <p role={tplNote.ok ? 'status' : 'alert'} style={{ margin: '6px 0 0', fontSize: 12, color: tplNote.ok ? '#15803d' : '#b91c1c' }}>{tplNote.text}</p>}
               {tooLongToText ? (
                 <p style={{ margin: '8px 0 0', fontSize: 12, color: '#b45309' }}>
                   {n(text.length)} / {n(MAX_TEXT)} characters. That’s longer than one text can carry ({n(SMS_MAX_CHARS)}), so customers with an email get it by email, and anyone with only a mobile can’t be reached.
