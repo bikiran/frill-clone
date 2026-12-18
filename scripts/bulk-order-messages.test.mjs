@@ -12,6 +12,8 @@
 //     tried again and its thread row brought up to date
 //   • at night a text is held for 9am (and the thread gets the order's number),
 //     a customer with an email is emailed instead
+//   • a long message (up to 5,000 characters): too long for a text (1,600), so
+//     customers with an email get it by email, the rest can't be reached
 //   • only the business's own staff, only its own orders, at most 200
 //
 //   npx tsx scripts/bulk-order-messages.test.mjs
@@ -252,7 +254,7 @@ console.log('Who may, and how much')
   ok((await call({ companyId: CO, orderIds: ['o1'], text: TEXT, preview: true }, 'someone-else')).http === 403, 'someone who isn’t on the team: refused')
   ok((await call({ companyId: CO, orderIds: Array.from({ length: 201 }, (_, i) => `id${i}`), text: TEXT, preview: true })).http === 400, 'more than 200 orders: refused')
   ok((await call({ companyId: CO, orderIds: ['o1'], text: '   ' })).http === 400, 'no message: refused')
-  ok((await call({ companyId: CO, orderIds: ['o1'], text: 'x'.repeat(1001) })).http === 400, 'over 1000 characters: refused')
+  ok((await call({ companyId: CO, orderIds: ['o1'], text: 'x'.repeat(5001), preview: true })).http === 400, 'over 5,000 characters: refused')
   ok((await call({ companyId: CO, orderIds: ['o1'], text: TEXT })).http === 400, 'a send without a batch id: refused')
   ok(!sends.length && !emails.length && !tables.messages.length, 'nothing sent by any of them')
 }
@@ -299,6 +301,25 @@ console.log('A text that failed, tried again')
   const retry = await call({ companyId: CO, orderIds: ['o1', 'o2'], text: TEXT, batchId: 'batch-0002-test' })
   ok(retry.results?.[0]?.status === 'sent' && sends.length === 2, 'Try again: it goes this time', retry.results)
   ok(tables.messages.length === 1 && !tables.messages[0].metadata?.delivery_failed && tables.messages[0].delivery_channel === 'sms', 'the same thread row, now delivered (not a second copy)', tables.messages)
+}
+
+console.log('A long message')
+{
+  fresh()
+  const LONG = `Hi {name}, about your order #{order}. ${'We have had a delay with our supplier this week. '.repeat(34)}{business}`
+  ok(LONG.length > 1600 && LONG.length < 5000, 'between one text (1,600) and the limit (5,000)', LONG.length)
+  const p = await call({ companyId: CO, orderIds: ['o1', 'o2', 'o3'], text: LONG, channel: 'sms', preview: true })
+  ok(p.http === 200, 'accepted', p)
+  const jo = byName(p.recipients || [], 'Jo Citizen'), sam = byName(p.recipients || [], 'Sam Example')
+  ok(sam?.channel === 'email' && /Too long for a text/.test(sam?.reason || ''), 'Sam (“Text where possible”, but has an email): by email, and it says why', sam)
+  ok(jo?.channel === 'none' && /no email/.test(jo?.reason || ''), 'Jo (mobile only): can’t be reached, and it says why', jo)
+  ok(p.counts?.sms === 0 && p.segments === 0, 'no texts, so no SMS parts', p.counts)
+
+  const r = await call({ companyId: CO, orderIds: ['o1', 'o2', 'o3'], text: LONG, channel: 'sms', batchId: 'batch-0004-test' })
+  ok(byName(r.results || [], 'Sam Example')?.status === 'sent' && byName(r.results || [], 'Sam Example')?.channel === 'email', 'Sam: emailed', r.results)
+  ok(byName(r.results || [], 'Jo Citizen')?.status === 'skipped', 'Jo: skipped, nothing written to the thread', r.results)
+  ok(!sends.length && emails.length === 1 && emails[0].content.length > 1600, 'no text tried; the whole message in the email', { sends: sends.length, emails: emails.length })
+  ok(!tables.messages.some(m => m.conversation_id === 'conv-jo') && tables.order_events.every(e => e.order_id === 'o3'), 'only Sam’s order has a line in its history')
 }
 
 console.log('At night')

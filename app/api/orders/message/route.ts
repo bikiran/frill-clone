@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
     if (!companyId || !Array.isArray(orderIds) || !orderIds.length) return NextResponse.json({ error: 'Choose the orders to message.' }, { status: 400 })
     if (orderIds.length > MAX_BULK_ORDERS) return NextResponse.json({ error: `Up to ${MAX_BULK_ORDERS} orders at a time.` }, { status: 400 })
     if (!text) return NextResponse.json({ error: 'Write the message first.' }, { status: 400 })
-    if (text.length > MAX_BULK_TEXT) return NextResponse.json({ error: `Keep the message under ${MAX_BULK_TEXT} characters.` }, { status: 400 })
+    if (text.length > MAX_BULK_TEXT) return NextResponse.json({ error: `Keep the message under ${MAX_BULK_TEXT.toLocaleString('en-AU')} characters.` }, { status: 400 })
 
     const db = admin()
     const { ok, uid } = await member(db, req, companyId)

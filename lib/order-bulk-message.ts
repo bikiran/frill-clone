@@ -15,9 +15,12 @@
 import { deliverAutomatedMessage } from '@/lib/channel-fallback'
 import { resolveChannel, readSmsOptIn, smsConsentFor } from '@/lib/channel-choice-server'
 import { statusMeta } from '@/lib/orders'
+import { SMS_MAX_CHARS } from '@/lib/sms-segments'
 
 export const MAX_BULK_ORDERS = 200
-export const MAX_BULK_TEXT = 1000
+// An email can say this much; a text carries at most SMS_MAX_CHARS (1,600), so a
+// customer whose message comes out longer is emailed, or listed as unreachable.
+export const MAX_BULK_TEXT = 5000
 export type BulkChannel = 'auto' | 'sms' | 'email'
 
 export type BulkOrder = {
@@ -124,10 +127,19 @@ async function businessName(db: any, companyId: string): Promise<string> {
 /**
  * How this customer would be reached (the shared channel rule, as the send
  * will apply it), or 'none' and why. The preview shows it; the send skips a
- * 'none' before opening a conversation or writing anything.
+ * 'none' before opening a conversation or writing anything. `text` is their
+ * message: one too long for a text goes by email, when they have one.
  */
-async function reachFor(db: any, companyId: string, g: BulkGroup, channel: BulkChannel): Promise<{ channel: 'sms' | 'email' | 'none'; reason: string }> {
+async function reachFor(db: any, companyId: string, g: BulkGroup, channel: BulkChannel, text: string): Promise<{ channel: 'sms' | 'email' | 'none'; reason: string }> {
   if (!g.phone && !g.email) return { channel: 'none', reason: 'No mobile or email on the order.' }
+  const r = await reachBy(db, companyId, g, channel)
+  if (r.channel !== 'sms' || text.length <= SMS_MAX_CHARS) return r
+  return g.email
+    ? { channel: 'email', reason: `Too long for a text (over ${SMS_MAX_CHARS.toLocaleString('en-AU')} characters), so by email.` }
+    : { channel: 'none', reason: `Too long for a text (over ${SMS_MAX_CHARS.toLocaleString('en-AU')} characters), and no email to send it to.` }
+}
+
+async function reachBy(db: any, companyId: string, g: BulkGroup, channel: BulkChannel): Promise<{ channel: 'sms' | 'email' | 'none'; reason: string }> {
   try {
     const pick = await resolveChannel(db, {
       companyId, conversationId: g.conversationId, contactId: g.contactId, phone: g.phone, email: g.email,
@@ -158,7 +170,7 @@ export async function planBulkMessage(db: any, companyId: string, orderIds: stri
       orderIds: g.orders.map(o => o.id), orderNumbers: g.orders.map(o => String(o.order_number || '')),
       text: renderBulkText(template, g, biz),
     }
-    out.push({ ...base, ...(await reachFor(db, companyId, g, channel)) })
+    out.push({ ...base, ...(await reachFor(db, companyId, g, channel, base.text)) })
   }
   return out
 }
@@ -186,7 +198,7 @@ export async function sendBulkMessage(db: any, o: {
     const base = { key: g.key, name: g.name || g.email || g.phone || 'Customer', orderNumbers: g.orders.map(x => String(x.order_number || '')), heldUntil: null }
     const text = renderBulkText(o.template, g, biz)
     // As the preview says: no way to reach them (no mobile or email, or they replied STOP and have no email).
-    const reach = await reachFor(db, o.companyId, g, o.channel || 'auto')
+    const reach = await reachFor(db, o.companyId, g, o.channel || 'auto', text)
     if (reach.channel === 'none') { results.push({ ...base, status: 'skipped', channel: null, error: reach.reason }); continue }
 
     // Their conversation: the order's, else their latest, else a new one for the order.
@@ -225,7 +237,9 @@ export async function sendBulkMessage(db: any, o: {
     const sent = await deliverAutomatedMessage({
       companyId: o.companyId, conversationId: convId, text, phone: g.phone, email: g.email,
       senderName: o.senderName || 'Team', subject: g.orders.length > 1 ? `About your orders` : `About your order ${g.orders[0]?.order_number || ''}`.trim(),
-      origin: o.origin, preferChannel: 'auto', channelSetting: o.channel && o.channel !== 'auto' ? o.channel : null,
+      origin: o.origin, preferChannel: 'auto',
+      // Too long for a text: by email (reachFor only lets this through when they have one).
+      channelSetting: text.length > SMS_MAX_CHARS ? 'email' : o.channel && o.channel !== 'auto' ? o.channel : null,
       newCustomerDefault: 'email', sendingHours: true, db,
     }).catch((e: any) => ({ onLiveChat: false, channel: 'none' as const, sent: false, error: e?.message || 'It didn’t send.' }))
     const held = !sent.sent && !!(sent as any).deferredUntil
