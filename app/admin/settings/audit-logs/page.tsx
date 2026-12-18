@@ -128,6 +128,7 @@ const CONV: Record<string, { kind: string; tag: string; cat?: string }> = {
   payment_refunded: { kind: 'refund_issued', tag: 'Refund', cat: 'Orders & money' },
   payment_reminder: { kind: 'payment_requested', tag: 'Payment', cat: 'Orders & money' },
   tracking_sent: { kind: 'order_updated', tag: 'Tracking', cat: 'Orders & money' },
+  message_sent: { kind: 'order_updated', tag: 'Message', cat: 'Orders & money' },
   pickup_notified: { kind: 'order_updated', tag: 'Pickup', cat: 'Orders & money' },
   collected: { kind: 'order_updated', tag: 'Collected', cat: 'Orders & money' },
   task_completed: { kind: 'conv_task', tag: 'Task', cat: 'Tasks' },
