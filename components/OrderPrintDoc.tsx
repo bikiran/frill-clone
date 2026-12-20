@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
-import { fmtMoney, CARRIER_LABEL, carrierTrackUrl, isClickCollect, buildOrderLineKeys, variationLabel, gstInclFactor, channelMeta } from '@/lib/orders'
+import { fmtMoney, CARRIER_LABEL, carrierTrackUrl, isClickCollect, buildOrderLineKeys, variationLabel, gstInclFactor, taxIncludedInPrices, channelMeta } from '@/lib/orders'
+import { bundleParts, originalPrice } from '@/lib/prexty-lines'
 import { barcodeSVG } from '@/lib/barcode'
 
 type Order = any
@@ -188,11 +189,14 @@ function PackingSlip({ order, items, notes, sentByKey, oosByKey, company, from, 
   const subtotal = order.subtotal != null ? Number(order.subtotal) : items.reduce((s: number, it: any) => s + (Number(it.total_price) || 0), 0)
   const shipping = Number(order.shipping_total) || 0
   const grand = order.total != null ? Number(order.total) : subtotal + shipping
-  const tax = Math.max(0, grand - subtotal - shipping)
   // Line prices include GST, matching the order panel (lib/orders gstInclFactor,
   // from the order's own totals). Stores without GST get a factor of 1.
   const gstF = gstInclFactor(order)
-  const inclGst = gstF > 1
+  // Prices that already include GST (Prexty, Shopify in Australia): the order's
+  // own tax figure, shown as included (lib/orders taxIncludedInPrices).
+  const taxInPrices = taxIncludedInPrices({ subtotal, shipping_total: shipping, total: grand, tax_total: order.tax_total })
+  const tax = taxInPrices ? Number(order.tax_total) || 0 : Math.max(0, grand - subtotal - shipping)
+  const inclGst = gstF > 1 || taxInPrices
   const isClickCollectSlip = isClickCollect(order)
   const customerNote = order.customer_note || order.note || ''
   const internalNotes = (notes || []).filter((n: any) => (n.body || '').trim())
@@ -294,9 +298,21 @@ function PackingSlip({ order, items, notes, sentByKey, oosByKey, company, from, 
                   {sent && <span style={{ marginLeft: 8, display: 'inline-block', fontSize: 9.5, fontWeight: 800, letterSpacing: '0.06em', color: '#dc2626', border: '1.5px solid #dc2626', borderRadius: 4, padding: '1px 5px', verticalAlign: 'middle' }}>✕ ALREADY SENT</span>}
                   {oos && <span style={{ marginLeft: 8, display: 'inline-block', fontSize: 9.5, fontWeight: 800, letterSpacing: '0.06em', color: '#c2410c', border: '1.5px solid #f97316', borderRadius: 4, padding: '1px 5px', verticalAlign: 'middle' }}>⚠ OUT OF STOCK</span>}
                   {(() => { const v = variationLabel(it); return v ? <div style={{ marginTop: 3, fontSize: 11, fontWeight: 600, color: sent ? '#94a3b8' : '#c2410c' }}>{v}</div> : null })()}
+                  {bundleParts(it).length > 0 && (
+                    // A bundle (Prexty): what to pack for it, for this line's quantity.
+                    <div style={{ marginTop: 4, fontSize: 11, color: sent ? '#94a3b8' : '#334155', lineHeight: 1.5 }}>
+                      <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#64748b' }}>Bundle · contains</div>
+                      {bundleParts(it).map((p, i) => (
+                        <div key={i}>☐ <b>{Number.isInteger(p.qty) ? p.qty : Number(Number(p.qty).toFixed(3))} ×</b> {p.name}{p.options ? ` · ${p.options}` : ''}{p.sku ? <span style={{ color: '#64748b', fontFamily: 'ui-monospace, monospace' }}> {p.sku}</span> : null}</div>
+                      ))}
+                    </div>
+                  )}
                 </td>
                 <td style={{ ...td, color: '#475569', fontFamily: 'ui-monospace, monospace', fontSize: 12, ...strike }}>{it.sku || '—'}</td>
-                <td style={{ ...td, textAlign: 'right', ...strike }}>{fmtMoney(unit, order.currency)}</td>
+                <td style={{ ...td, textAlign: 'right', ...strike }}>
+                  {fmtMoney(unit, order.currency)}
+                  {originalPrice(it) != null && <div style={{ fontSize: 10.5, color: '#94a3b8', textDecoration: 'line-through' }}>{fmtMoney(originalPrice(it)! * gstF, order.currency)}</div>}
+                </td>
                 <td style={{ ...td, textAlign: 'center', fontWeight: 700, ...strike }}>{qty}</td>
                 <td style={{ ...td, textAlign: 'right', fontWeight: 600, ...strike }}>{fmtMoney(line, order.currency)}</td>
               </tr>
@@ -313,7 +329,7 @@ function PackingSlip({ order, items, notes, sentByKey, oosByKey, company, from, 
             {([
               ['Total units', String(total), false],
               ...(inclGst
-                ? [['Subtotal (incl GST)', fmtMoney(subtotal * gstF, order.currency), false]]
+                ? [['Subtotal (incl GST)', fmtMoney(taxInPrices ? subtotal : subtotal * gstF, order.currency), false]]
                 : [['Subtotal', fmtMoney(subtotal, order.currency), false], ['Tax (GST)', fmtMoney(tax, order.currency), false]]),
               ['Shipping', isClickCollectSlip ? 'Click & Collect' : (shipping > 0 ? fmtMoney(shipping, order.currency) : 'Free'), false],
               ['Grand Total', `${fmtMoney(grand, order.currency)} ${order.currency || ''}`, true],

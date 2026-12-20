@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { fmtMoney, buildOrderLineKeys, gstInclFactor, variationLabel } from '@/lib/orders'
+import { bundleParts, originalPrice } from '@/lib/prexty-lines'
 import CollapseSection from '@/components/CollapseSection'
 import { refundedByLine, storeLineId, type OrderRefund } from '@/lib/order-refunds'
 
@@ -288,7 +289,22 @@ export default function OrderItemsPanel({
         <div onClick={rowClick} style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}>
           <p title={it.product_name} style={{ margin: 0, fontSize: 13.5, fontWeight: 600, lineHeight: 1.35, color: 'var(--ink)', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflowWrap: 'anywhere', textDecoration: (sent || fullyRefunded) && !pickMode ? 'line-through' : 'none' }}>{it.product_name}</p>
           {variationLabel(it) && (
-            <span style={{ display: 'inline-block', margin: '3px 0 0', padding: '2px 9px', borderRadius: 999, background: '#f4f4f5', color: '#52525b', fontSize: 11.5, fontWeight: 600, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{variationLabel(it)}</span>
+            // Wraps rather than cutting off: a packer needs every option ("Glass Type: Low Iron · Unit: 5 kg").
+            <span style={{ display: 'inline-block', margin: '3px 0 0', padding: '2px 9px', borderRadius: 10, background: '#f4f4f5', color: '#52525b', fontSize: 11.5, fontWeight: 600, lineHeight: 1.45, maxWidth: '100%', overflowWrap: 'anywhere' }}>{variationLabel(it)}</span>
+          )}
+          {bundleParts(it).length > 0 && (
+            // A bundle (Prexty): what to pick for it, for this line's quantity.
+            <div style={{ margin: '5px 0 0', padding: '6px 9px', borderRadius: 9, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: 12, color: '#3f3f46', lineHeight: 1.5 }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#71717a' }}>Bundle · contains</div>
+              <ul style={{ margin: 0, padding: 0, listStyle: 'none' }}>
+                {bundleParts(it).map((p, i) => (
+                  <li key={i} style={{ overflowWrap: 'anywhere' }}>
+                    <b>{Number.isInteger(p.qty) ? p.qty : Number(Number(p.qty).toFixed(3))} ×</b> {p.name}{p.options ? ` · ${p.options}` : ''}
+                    {p.sku && <span style={{ color: '#8e8e93' }}> · SKU {p.sku}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           <p style={{ margin: '3px 0 0', fontSize: 12, color: '#8e8e93', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             {it.sku ? <span title={`SKU: ${it.sku}`} style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>SKU: {it.sku}</span> : null}
@@ -307,6 +323,9 @@ export default function OrderItemsPanel({
         </div>
         <div style={{ textAlign: 'right', flexShrink: 0 }}>
           <p style={{ margin: 0, fontSize: 13.5, fontWeight: 700, color: 'var(--ink)' }}>{priceIncl(it.total_price ?? it.unit_price)}</p>
+          {originalPrice(it) != null && (
+            <p title="Price before the reduction" style={{ margin: '1px 0 0', fontSize: 12, color: '#a1a1aa', textDecoration: 'line-through' }}>{priceIncl(originalPrice(it)! * (Number(it.quantity) || 1))}</p>
+          )}
           <p style={{ margin: '2px 0 0', fontSize: 12, color: '#8e8e93' }}>Qty {it.quantity}</p>
         </div>
         {pickMode && (

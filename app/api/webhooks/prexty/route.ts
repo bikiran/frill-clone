@@ -16,6 +16,7 @@ import type { PrextyRefund } from '@/lib/prexty-orders'
 import { logEnquiryReopened } from '@/lib/conversation-timeline'
 import { prextyCustomerMessages } from '@/lib/prexty-messages'
 import { prextyMemberCode } from '@/lib/prexty-member'
+import { prextyLineExtras } from '@/lib/prexty-lines'
 
 export const dynamic = 'force-dynamic'
 
@@ -218,6 +219,8 @@ export async function POST(req: NextRequest) {
       price: Number(pick(it, 'price', 'unit_price', 'total', 'amount')) || 0,
       total: num(pick(it, 'line_total', 'total', 'subtotal')),
       sku: pick(it, 'sku', 'code', 'product_code', 'barcode'),
+      // Options, unit, price before a reduction, a bundle's parts (lib/prexty-lines).
+      ...prextyLineExtras(it),
     }))
     // What the receipt shows beyond its lines (lib/portal/receipts 'pos').
     const pays: any[] = Array.isArray(body?.payments) ? body.payments : []
@@ -324,7 +327,7 @@ export async function POST(req: NextRequest) {
         totalStr ? `· ${totalStr}` : '',
         outletLabel ? `at ${outletLabel}` : '',
       ].filter(Boolean).join(' ')
-    const itemLine = items.length ? items.map(i => `${i.qty}× ${i.name}`).join(', ') : null
+    const itemLine = items.length ? items.map(i => `${i.qty}× ${i.name}${i.variation ? ` (${i.variation})` : ''}`).join(', ') : null
     // A register sale's chat line stays on one line, as WooCommerce's copies read;
     // its items are kept in the line's metadata and listed on the order.
     const lineText = itemLine && !isSale ? `${content}\n${itemLine}` : content

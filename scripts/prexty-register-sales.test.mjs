@@ -349,5 +349,21 @@ console.log('Two deliveries at once')
   ok(lines().length === 1, 'one line', lines().map(m => [m.conversation_id, m.metadata?.status]))
 }
 
+console.log('What each line is')
+{
+  fresh()
+  await post(sale({ items: [
+    { name: 'Turtle Dock', qty: 1, price: 50, line_total: 50, sku: 'TD2021', options: 'Size: 20cm x 21cm', unit: null, original_price: null, bundle: null },
+    { name: 'NG10 River Sand Substrate (1KG)', qty: 1, price: 20, line_total: 20, sku: '1201044', options: null, unit: '5 kg', original_price: 25, bundle: null },
+    { name: 'Turtle Starter Kit', qty: 1, price: 49, line_total: 49, sku: 'KIT1', bundle: [{ name: 'API Turtle Fix', sku: '317163442043', options: null, qty: 2 }] },
+  ], total: 119 }))
+  const rows = tables.order_items
+  ok(rows.length === 3 && rows[0].metadata?.variation === 'Size: 20cm x 21cm', 'the dock’s size, as its variation', rows[0]?.metadata)
+  ok(rows[1].metadata?.variation === 'Unit: 5 kg' && rows[1].metadata?.original_price === 25 && rows[1].sku === '1201044', 'the sand: its unit, its was-price, the bag’s SKU', rows[1])
+  ok(rows[2].metadata?.bundle?.[0]?.qty === 2 && rows[2].metadata?.bundle?.[0]?.name === 'API Turtle Fix', 'the kit: what’s in it', rows[2]?.metadata)
+  const note = tables.messages.find(m => m.metadata?.prexty_order)
+  ok(note?.metadata?.items?.[0]?.variation === 'Size: 20cm x 21cm' && note.metadata.items[2].bundle?.length === 1, 'the sale’s line in the conversation keeps them with its items', note?.metadata?.items)
+}
+
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nAll checks passed')
 process.exit(failures ? 1 : 0)

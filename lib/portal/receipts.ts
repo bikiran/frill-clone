@@ -10,6 +10,7 @@
 // No addresses or card numbers.
 
 import { phoneKey } from '@/lib/phone'
+import { variationLabel } from '@/lib/orders'
 import type { PortalCompany } from '@/lib/portal/auth'
 
 export type ReceiptLine = { name: string; qty: number; cents: number | null }
@@ -132,7 +133,9 @@ export async function buildReceipt(db: any, companyId: string, key: string, owne
     const lines: ReceiptLine[] = (Array.isArray(o.items) ? o.items : []).map((i: any) => {
       const qty = Number(i.qty) || 1
       const t = num(i.total) ?? (num(i.price) == null ? null : Number(i.price) * qty)
-      return { name: String(i.name || 'Item').slice(0, 120), qty, cents: t == null ? null : cents(t) }
+      // With its options or unit ("Turtle Dock — Size: 20cm x 21cm"), as Prexty's receipt names it.
+      const v = variationLabel(i)
+      return { name: `${String(i.name || 'Item').slice(0, 120)}${v ? ` — ${v.slice(0, 120)}` : ''}`, qty, cents: t == null ? null : cents(t) }
     })
     const adjustments: { label: string; cents: number }[] = []
     if (Number(d.discount) > 0) adjustments.push({ label: 'Discount', cents: -cents(d.discount) })
@@ -159,11 +162,13 @@ export async function buildReceipt(db: any, companyId: string, key: string, owne
     const { data: o } = await db.from('orders').select('id, order_number, status, payment_status, subtotal, shipping_total, tax_total, discount_total, total, currency, order_date, created_at, customer_name, customer_email, customer_phone_norm, sales_channel')
       .eq('id', k.id).eq('company_id', companyId).maybeSingle()
     if (!o || !mine(o.customer_email, o.customer_phone_norm)) return null
-    const { data: items } = await db.from('order_items').select('product_name, quantity, unit_price, total_price').eq('order_id', o.id).eq('company_id', companyId).limit(100)
+    const { data: items } = await db.from('order_items').select('product_name, quantity, unit_price, total_price, metadata').eq('order_id', o.id).eq('company_id', companyId).limit(100)
     const lines: ReceiptLine[] = (items || []).map((i: any) => {
       const qty = Number(i.quantity) || 1
       const t = num(i.total_price) ?? (num(i.unit_price) == null ? null : Number(i.unit_price) * qty)
-      return { name: String(i.product_name || 'Item').slice(0, 120), qty, cents: t == null ? null : cents(t) }
+      // With its options or unit, as the order panel shows them (Prexty, Shopify, WooCommerce variations).
+      const v = variationLabel(i)
+      return { name: `${String(i.product_name || 'Item').slice(0, 120)}${v ? ` — ${v.slice(0, 120)}` : ''}`, qty, cents: t == null ? null : cents(t) }
     })
     const adjustments: { label: string; cents: number }[] = []
     if (Number(o.discount_total) > 0) adjustments.push({ label: 'Discount', cents: -cents(o.discount_total) })

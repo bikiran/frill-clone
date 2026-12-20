@@ -296,5 +296,39 @@ console.log('Not an order')
   ok(t.http === 401 && board().length === 0, 'an unknown token: refused', t)
 }
 
+console.log('What each line is: options, unit, a reduction, a bundle')
+{
+  const { prextyLineExtras, bundleSummary } = await import('../lib/prexty-lines.ts')
+  const { taxIncludedInPrices, variationLabel } = await import('../lib/orders.ts')
+  const x = prextyLineExtras({ price: 20, options: 'Glass Thickness: 10mm · Glass Type: "A" Grade Low Iron', unit: '5 kg', original_price: 25,
+    bundle: [{ name: 'Filter', sku: 'FLT1', qty: 2 }, { name: 'Net', sku: null, options: 'Colour: Blue', qty: 1 }, { name: 'Nothing', qty: 0 }] })
+  ok(x.variation === 'Glass Thickness: 10mm · Glass Type: "A" Grade Low Iron · Unit: 5 kg' && x.unit === '5 kg' && x.original_price === 25, 'options and unit as the line’s variation; the price before the reduction', x)
+  ok(x.bundle?.length === 2 && bundleSummary(x.bundle) === '2 × Filter (FLT1), 1 × Net · Colour: Blue', 'a bundle’s parts (none of a part: left out)', x.bundle)
+  ok(prextyLineExtras({ price: 18.95, original_price: 18.954 }).original_price === null && prextyLineExtras({ name: 'Plain' }).variation === null, 'no reduction to the cent, or a plain line: nothing extra')
+
+  ok(taxIncludedInPrices({ subtotal: 1567.7, shipping_total: 0, total: 1567.7, tax_total: 142.52 }), 'prices with GST in them (WEB-00030): the tax is included, not $0.00')
+  ok(taxIncludedInPrices({ subtotal: 100, shipping_total: 9.95, total: 104.95, tax_total: 9.09 }), '…with a discount, too')
+  ok(!taxIncludedInPrices({ subtotal: 100, shipping_total: 10, total: 120, tax_total: 10 }) && !taxIncludedInPrices({ subtotal: 50, total: 50, tax_total: 0 }), 'GST added on top (WooCommerce), or no tax: not')
+
+  fresh()
+  const items = [
+    { product_id: 12, variant_id: 34, name: 'Aquarium Fish Tank 486L', sku: '1804560LOW', qty: 1, price: 795, total: 795, options: 'Glass Thickness: 10mm · Glass Type: Low Iron' },
+    { product_id: 13, variant_id: 35, name: 'NG10 River Sand Substrate (1KG)', sku: '1201044', qty: 1, price: 20, total: 20, unit: '5 kg', original_price: 25 },
+    { product_id: 14, variant_id: 36, name: 'Turtle Starter Kit', sku: 'KIT1', qty: 1, price: 49, total: 49, bundle: [{ name: 'API Turtle Fix', sku: '317163442043', qty: 2 }, { name: 'Turtle Dock', sku: 'TD2021', options: 'Size: 20cm x 21cm', qty: 1 }] },
+  ]
+  await post(order({ items, subtotal: 864, tax: 78.55, total: 864 }))
+  const rows = tables.order_items
+  ok(rows.length === 3 && variationLabel(rows[0]) === 'Glass Thickness: 10mm · Glass Type: Low Iron', 'the tank’s options, where the order panel and slip show variations', rows[0]?.metadata)
+  ok(rows[1].sku === '1201044' && variationLabel(rows[1]) === 'Unit: 5 kg' && rows[1].metadata.original_price === 25, 'the sand: the 5 kg bag’s own SKU, its unit and was-price', rows[1])
+  ok(rows[2].metadata.bundle?.length === 2 && rows[2].metadata.bundle[1].options === 'Size: 20cm x 21cm', 'the kit: what’s in it', rows[2].metadata.bundle)
+  ok(board()[0].tax_total === 78.55, 'the order’s GST kept', board()[0].tax_total)
+
+  // Prexty sends it again with the details (prexty:colvy-resend-orders): the lines are brought up to date, no one is messaged twice.
+  const before = { msgs: tables.messages.length, out: emails.length + sends.length }
+  await post(order({ items: items.map(i => ({ ...i, options: i.options ? `${i.options} · Edge: Polished` : i.options })), subtotal: 864, tax: 78.55, total: 864 }))
+  ok(tables.order_items.length === 3 && variationLabel(tables.order_items[0]) === 'Glass Thickness: 10mm · Glass Type: Low Iron · Edge: Polished', 'sent again: the lines updated', tables.order_items[0]?.metadata)
+  ok(tables.messages.length === before.msgs && emails.length + sends.length === before.out, 'and no message, text or email a second time', { before, after: { msgs: tables.messages.length, out: emails.length + sends.length } })
+}
+
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nAll checks passed')
 process.exit(failures ? 1 : 0)
