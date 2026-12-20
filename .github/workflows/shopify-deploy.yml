@@ -3,14 +3,18 @@
 # needed. Runs when anything under shopify/ changes on main, or by hand from
 # GitHub → Actions → "Deploy Shopify app" → Run workflow.
 #
-# Needs one repository secret, SHOPIFY_APP_AUTOMATION_TOKEN: Dev Dashboard →
-# Colvy → Settings → App automation token → Create (it expires; rotate there).
+# Needs one repository secret: the Shopify service account token (Dev
+# Dashboard → Colvy → Settings → App CLI automation token → Manage → service
+# accounts; it expires, rotate it there). Named SHOPIFY_SERVICE_ACCOUNT_TOKEN,
+# or SHOPIFY_APP_AUTOMATION_TOKEN as it was first saved: either works here.
+# The CLI is given it as SHOPIFY_SERVICE_ACCOUNT_TOKEN, the name it reads now
+# (SHOPIFY_APP_AUTOMATION_TOKEN is deprecated there and will stop working).
 #
 # The privately shared app (shopify.app.private.toml) is deployed too once its
-# Client ID is filled in. Automation tokens now belong to the Shopify
-# organisation (a service account), so the same token deploys both apps when
-# they're in the same organisation; SHOPIFY_PRIVATE_APP_AUTOMATION_TOKEN, if
-# set, is used for the private app instead.
+# Client ID is filled in. The token belongs to the Shopify organisation, so the
+# same one deploys both apps when they're in the same organisation; a separate
+# one for the private app, if set, is SHOPIFY_PRIVATE_SERVICE_ACCOUNT_TOKEN (or
+# SHOPIFY_PRIVATE_APP_AUTOMATION_TOKEN).
 name: Deploy Shopify app
 
 on:
@@ -32,15 +36,15 @@ jobs:
       run:
         working-directory: shopify
     env:
-      SHOPIFY_APP_AUTOMATION_TOKEN: ${{ secrets.SHOPIFY_APP_AUTOMATION_TOKEN }}
+      SHOPIFY_SERVICE_ACCOUNT_TOKEN: ${{ secrets.SHOPIFY_SERVICE_ACCOUNT_TOKEN || secrets.SHOPIFY_APP_AUTOMATION_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Check the token is set
         id: token
         run: |
-          if [ -z "$SHOPIFY_APP_AUTOMATION_TOKEN" ]; then
-            echo "::warning::Add the SHOPIFY_APP_AUTOMATION_TOKEN repository secret (Dev Dashboard → Colvy → Settings → App automation token) to deploy the Shopify app."
+          if [ -z "$SHOPIFY_SERVICE_ACCOUNT_TOKEN" ]; then
+            echo "::warning::Add the SHOPIFY_SERVICE_ACCOUNT_TOKEN repository secret (Dev Dashboard → Colvy → Settings → App CLI automation token → service accounts) to deploy the Shopify app."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
@@ -68,10 +72,10 @@ jobs:
       - name: Deploy the private app
         if: steps.token.outputs.ok == 'true'
         env:
-          SHOPIFY_APP_AUTOMATION_TOKEN: ${{ secrets.SHOPIFY_PRIVATE_APP_AUTOMATION_TOKEN || secrets.SHOPIFY_APP_AUTOMATION_TOKEN }}
+          SHOPIFY_SERVICE_ACCOUNT_TOKEN: ${{ secrets.SHOPIFY_PRIVATE_SERVICE_ACCOUNT_TOKEN || secrets.SHOPIFY_PRIVATE_APP_AUTOMATION_TOKEN || secrets.SHOPIFY_SERVICE_ACCOUNT_TOKEN || secrets.SHOPIFY_APP_AUTOMATION_TOKEN }}
           COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
         run: |
-          if [ -z "$SHOPIFY_APP_AUTOMATION_TOKEN" ] || grep -q PASTE_PRIVATE_APP_CLIENT_ID shopify.app.private.toml; then
+          if [ -z "$SHOPIFY_SERVICE_ACCOUNT_TOKEN" ] || grep -q PASTE_PRIVATE_APP_CLIENT_ID shopify.app.private.toml; then
             echo "Private app not set up (its Client ID in shopify.app.private.toml); skipping."
             exit 0
           fi
