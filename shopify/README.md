@@ -25,8 +25,10 @@ so merchants don't type anything.
 **From GitHub (no terminal):** the "Deploy Shopify app" workflow
 (`.github/workflows/shopify-deploy.yml`) deploys on every push to `main` that
 changes this folder, or by hand from GitHub → Actions → Deploy Shopify app →
-Run workflow. It needs one repository secret, `SHOPIFY_APP_AUTOMATION_TOKEN`:
-Dev Dashboard → Colvy → Settings → App automation token → Create, then GitHub
+Run workflow. It needs one repository secret, `SHOPIFY_SERVICE_ACCOUNT_TOKEN`
+(or `SHOPIFY_APP_AUTOMATION_TOKEN`, its older name, which the workflow still
+reads and hands to the CLI under the new one): Dev Dashboard → Colvy →
+Settings → App CLI automation token → Manage → service accounts, then GitHub
 → Settings → Secrets and variables → Actions → New repository secret. The
 token expires (1–6 months); rotate it in the Dev Dashboard and update the
 secret.
@@ -87,11 +89,11 @@ Once, in this order:
    `shopify/shopify.app.private.toml` (`client_id`, editable on GitHub). The
    "Deploy Shopify app" workflow then deploys the same URLs, permissions,
    webhooks, app proxy and theme extension to it, with the same
-   `SHOPIFY_APP_AUTOMATION_TOKEN`: automation tokens belong to the Shopify
+   `SHOPIFY_SERVICE_ACCOUNT_TOKEN` (or `SHOPIFY_APP_AUTOMATION_TOKEN`): tokens belong to the Shopify
    organisation (Dev Dashboard → app → Settings → App CLI automation token →
    Manage → service accounts), so one token deploys both apps when the
    service account can reach both. A separate token can go in
-   `SHOPIFY_PRIVATE_APP_AUTOMATION_TOKEN`. From a computer instead:
+   `SHOPIFY_PRIVATE_SERVICE_ACCOUNT_TOKEN` (or `SHOPIFY_PRIVATE_APP_AUTOMATION_TOKEN`). From a computer instead:
    `npm run build && npx shopify app deploy --config private`.
 3. **Protected customer data**: request the same fields as the public app in
    the Dev Dashboard (Colvy (private) → API access).
