@@ -43,6 +43,24 @@ url = "https://colvy.com/api/shopify/proxy"
 subpath = "colvy"
 prefix = "apps"
 
+# Every server the app's code contacts on the online store (Shopify requires
+# this list for apps with a theme app extension or an app proxy: "Allowed
+# sources required"). Domains, not IP addresses. Keep it in step with the
+# private app (shopify.app.private.toml); scripts/shopify-network-access.test.mjs
+# checks both, and that everything the storefront code loads is covered.
+#   https://colvy.com      the chat widget (widget.js), its calls (/api/widget…)
+#                          and the chat itself (an iframe of /widget)
+#   https://*.colvy.com    www, and the widget's announcement images
+#                          (api.colvy.com storage, media.colvy.com)
+#   …supabase.co           announcement images saved before api.colvy.com
+# The "Notify me" form posts to the app proxy (/apps/colvy), the store's own
+# domain, so it isn't listed.
+[network_access]
+allowed_sources = [ "https://colvy.com", "https://*.colvy.com", "https://mtfhctgdayeqrguodksv.supabase.co" ]
+# Links to Colvy's own pages from the store (the widget tags them for chat
+# attribution) go straight there, without Shopify's "leaving the store" page.
+allowed_navigation_hosts = [ "colvy.com", "www.colvy.com" ]
+
 [pos]
 embedded = false
 
