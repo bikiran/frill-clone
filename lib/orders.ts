@@ -47,6 +47,20 @@ export function variationFromMeta(meta: any): string {
   return parts.join(' · ')
 }
 
+/**
+ * Whether an order's prices already include its tax (Prexty, Shopify in
+ * Australia): the subtotal has the GST in it, so nothing was added on top and
+ * total − subtotal − shipping is no tax at all. Then the order's own tax figure
+ * is what it "includes". False for ex-GST subtotals (WooCommerce), which
+ * gstInclFactor turns into GST-inclusive prices instead.
+ */
+export function taxIncludedInPrices(o: { subtotal?: any; shipping_total?: any; total?: any; tax_total?: any }): boolean {
+  const tax = Number(o?.tax_total) || 0
+  if (tax <= 0.004 || gstInclFactor(o) > 1) return false
+  const added = (Number(o?.total) || 0) - (Number(o?.subtotal) || 0) - (Number(o?.shipping_total) || 0)
+  return added < tax / 2
+}
+
 // The variation label for an order line item in any shape: a synced order_items
 // row (metadata.variation), a live WooCommerce line item (meta_data), or a row
 // that stashed the raw meta. Empty string when there's no variation.

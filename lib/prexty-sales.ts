@@ -22,6 +22,7 @@
 import { insertResilient, updateResilient, phoneNorm } from '@/lib/orders-sync'
 import { inStoreLabel } from '@/lib/order-alerts'
 import { refundsOf, refundNote, itemList, money2, type PrextyRefund } from '@/lib/prexty-orders'
+import type { LineExtras } from '@/lib/prexty-lines'
 
 const str = (v: any, n = 200) => (v == null ? '' : String(v)).trim().slice(0, n)
 const num = (v: any): number | null => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 100) / 100)
@@ -70,7 +71,7 @@ export type RegisterSale = {
   name: string | null
   email: string | null
   phone: string | null
-  items: { name: string; qty: number; price: number; total: number | null; sku: string | null }[]
+  items: ({ name: string; qty: number; price: number; total: number | null; sku: string | null } & Partial<LineExtras>)[]
 }
 
 /**
@@ -155,6 +156,8 @@ export async function upsertRegisterSale(db: any, companyId: string, s: Register
       order_id: orderId, company_id: companyId,
       product_name: str(it.name) || 'Item', sku: str(it.sku, 80) || null,
       quantity: Number(it.qty) || 1, unit_price: num(it.price), total_price: it.total == null ? num((Number(it.price) || 0) * (Number(it.qty) || 1)) : num(it.total),
+      // Options and unit (the line's variation), price before a reduction, a bundle's parts (lib/prexty-lines).
+      metadata: { variation: it.variation ?? null, unit: it.unit ?? null, original_price: it.original_price ?? null, bundle: it.bundle ?? null },
     }))
     if (rows.length) await insertResilient(db, 'order_items', rows)
   } catch {}

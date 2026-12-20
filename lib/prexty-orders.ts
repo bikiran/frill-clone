@@ -28,6 +28,7 @@
 import { recoverAbandonedCarts } from '@/lib/abandoned-carts'
 import { runOrderAutomation, type NormalOrder, type OrderStatusWord } from '@/lib/order-automation'
 import { insertResilient, updateResilient, loadLocations, matchOutletId, orderEvent, phoneNorm } from '@/lib/orders-sync'
+import { prextyLineExtras } from '@/lib/prexty-lines'
 import { statusMeta } from '@/lib/orders'
 import { emitIntegrationEvent } from '@/lib/integration-events'
 
@@ -222,7 +223,8 @@ export async function upsertPrextyOrder(db: any, companyId: string, n: NormalOrd
         product_name: str(it?.name) || 'Item', sku: str(it?.sku, 80) || null,
         quantity: qty, unit_price: num(it?.price), total_price: num(it?.total),
         image_url: httpUrl(it?.image),
-        metadata: { prexty_variant_id: posId(it?.variant_id) || null },
+        // Options and unit (shown as the line's variation), price before a reduction, a bundle's parts.
+        metadata: { prexty_variant_id: posId(it?.variant_id) || null, ...prextyLineExtras(it) },
       }
     })
     if (rows.length) await insertResilient(db, 'order_items', rows)
