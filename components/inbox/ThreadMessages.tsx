@@ -30,7 +30,7 @@ import { mightNeedTranslation } from '@/lib/call-languages'
 import { STATUS_LABEL as WA_STATUS_LABEL } from '@/lib/whatsapp-core'
 import AiLiveReply from '@/components/AiLiveReply'
 import AgentSuggestion from '@/components/AgentSuggestion'
-import { AiSparkIcon, Icon, LifecycleIcon, ReviewCard, dayLabel, fmtReceipt, fmtTime, initialsOf, isEmailWithoutChannel, mergeEvents, receiptChannel, timeAgo, tsOf, videoPoster } from '@/components/inbox/inbox-shared'
+import { AiSparkIcon, Icon, LifecycleIcon, ReviewCard, dayLabel, fmtReceipt, deliveryIssue, fmtTime, initialsOf, isEmailWithoutChannel, mergeEvents, receiptChannel, timeAgo, tsOf, videoPoster } from '@/components/inbox/inbox-shared'
 import { THREAD_MESSAGES_CSS } from '@/components/inbox/inbox-css'
 import { useInbox } from '@/components/inbox/InboxContext'
 import CouponTicket from '@/components/CouponTicket'
@@ -995,6 +995,13 @@ export default function ThreadMessages() {
                             {completed && rating > 0 && (
                               <p style={{ margin: '10px 0 0', fontSize: 11.5, color: '#8a929c' }}>Customer left {rating} star{rating === 1 ? '' : 's'}</p>
                             )}
+                            {!completed && (() => {
+                              // Why it reached no one, as the dispatch recorded it.
+                              const issue = deliveryIssue(msg)
+                              return issue?.kind === 'failed' && issue.reason ? (
+                                <p style={{ margin: '10px 0 0', fontSize: 11.5, lineHeight: 1.45, color: '#b91c1c', textAlign: 'left', background: '#fef2f2', borderRadius: 8, padding: '6px 8px' }}>{issue.reason}</p>
+                              ) : null
+                            })()}
                             <LastOpen s={linkStats} />
                           </div>
                         )
@@ -1197,11 +1204,23 @@ export default function ThreadMessages() {
                 {/* Timestamp + channel + read receipt — Coax style:
                     "Received 3:42 PM | 29 May | Facebook   Read by: SG" */}
                 <p style={{ margin: '4px 0 0', fontSize: 10.5, color: '#8a8f98', textAlign: isAgent ? 'right' : 'left', display: 'flex', gap: 6, alignItems: 'center', justifyContent: isAgent ? 'flex-end' : 'flex-start', flexWrap: 'wrap' }}>
-                  <span style={{ fontStyle: 'italic' }}>
-                    {(msg as any)._pending
-                      ? `Sending by ${String((msg as any).delivery_channel || '') === 'email' ? 'email' : 'SMS'}…`
-                      : (fmtReceipt(msg.created_at, isAgent, receiptChannel(msg, selected.channel)) || fmtTime(msg.created_at))}
-                  </span>
+                  {(() => {
+                    // Reached no one (only posted here), or a text held for sending hours: say so, not "Delivered".
+                    const issue = isAgent && !(msg as any)._pending ? deliveryIssue(msg) : null
+                    if (!issue) return (
+                      <span style={{ fontStyle: 'italic' }}>
+                        {(msg as any)._pending
+                          ? `Sending by ${String((msg as any).delivery_channel || '') === 'email' ? 'email' : 'SMS'}…`
+                          : (fmtReceipt(msg.created_at, isAgent, receiptChannel(msg, selected.channel)) || fmtTime(msg.created_at))}
+                      </span>
+                    )
+                    const when = (fmtReceipt(msg.created_at, true) || '').replace(/^Delivered\s*/, '')
+                    return (
+                      <span title={issue.reason || undefined} style={{ fontStyle: 'italic', color: issue.kind === 'failed' ? '#b91c1c' : '#b45309', fontWeight: 600 }}>
+                        {issue.label}{when ? ` | ${when}` : ''}
+                      </span>
+                    )
+                  })()}
 
                   {/* WhatsApp delivery: Sent / Delivered / Read, or why it wasn't delivered. */}
                   {isAgent && (msg as any).delivery_channel === 'whatsapp' && msg.metadata?.whatsapp?.status && (() => {

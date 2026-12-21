@@ -270,6 +270,10 @@ export function fmtReceipt(d: string | undefined | null, isAgent: boolean, chann
 // be replied to on.
 export function receiptChannel(msg: any, fallback?: string): string | undefined {
   if (Array.isArray(msg?.attachments) && msg.attachments.some((a: any) => a?.from_request)) return 'upload'
+  // Went another way than the row's channel (a review request that only went
+  // by email is kept as 'chat', so replies aren't switched to email).
+  const via = String(msg?.metadata?.sent_via || '').toLowerCase()
+  if (via === 'email' || via === 'sms') return via
   // Customer emails received by the inbound webhook used to be saved without a
   // channel, so the column default ('chat') made them read "Live Chat".
   if (isEmailWithoutChannel(msg)) return 'email'
@@ -278,6 +282,34 @@ export function receiptChannel(msg: any, fallback?: string): string | undefined 
   if (msg?.delivery_channel === 'colvy' && ws) return `Colvy app · ${String(ws).slice(0, 60)}`
   return msg?.delivery_channel || fallback
 }
+/**
+ * An agent message that didn't reach the customer, or a text held for sending
+ * hours, as the senders record it on the row (metadata.delivery_failed with
+ * delivery_error: order updates, tracking, refunds, Message customers, review
+ * requests; metadata.deferred_until: a text held overnight). The thread says
+ * so instead of "Delivered": a message only posted in the conversation reaches
+ * the customer only if they're on the website chat at that moment.
+ */
+export function deliveryIssue(msg: any, now = Date.now()): { kind: 'failed' | 'held'; label: string; reason: string | null } | null {
+  const m = msg?.metadata || {}
+  if (m.delivery_failed) return { kind: 'failed', label: 'Not delivered · only in this conversation', reason: deliveryReason(m.delivery_error) }
+  const held = m.deferred_until ? parseTs(String(m.deferred_until)) : null
+  if (held && held.getTime() > now) {
+    const when = `${held.toLocaleTimeString([], timeOpts())}, ${held.toLocaleDateString('en-AU', { day: '2-digit', month: 'short' })}`
+    return { kind: 'held', label: `Text held until ${when} (sending hours)`, reason: null }
+  }
+  return null
+}
+
+/** A sender's reason, as a sentence: "Not sent to the customer: a; b" → "A · b". */
+export function deliveryReason(err: unknown): string | null {
+  const t = String(err || '').replace(/^not sent to the customer:\s*/i, '').trim()
+  if (!t) return null
+  const parts = t.split(/;\s*/).map(x => x.trim()).filter(Boolean)
+  const out = parts.join(' · ')
+  return out.charAt(0).toUpperCase() + out.slice(1)
+}
+
 export function isEmailWithoutChannel(msg: any): boolean {
   const dc = String(msg?.delivery_channel || '').toLowerCase()
   return (!dc || dc === 'chat') && msg?.sender_type === 'visitor' && !!(msg?.email_message_id || msg?.email_in_reply_to)
