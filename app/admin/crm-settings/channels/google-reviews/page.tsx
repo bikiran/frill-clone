@@ -336,16 +336,32 @@ export default function GoogleReviewsPage() {
             </div>
 
             <label style={L}>Send via</label>
-            <div style={{ display: 'flex', gap: 16, marginBottom: 16 }}>
-              {(['chat', 'sms', 'email'] as const).map(ch => (
-                <label key={ch} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8 }}>
+              {([
+                ['sms', 'SMS', 'A text to their mobile.'],
+                ['email', 'Email', 'An email to their address.'],
+                ['chat', 'Chat', 'Posted in their conversation. It only reaches them if they’re on your website chat (or the Colvy app) when it’s sent.'],
+              ] as const).map(([ch, label, hint]) => (
+                <label key={ch} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
                   <input type="checkbox" checked={!!rr.channels?.[ch]}
                     onChange={e => setRr({ ...rr, channels: { ...rr.channels, [ch]: e.target.checked } })}
-                    style={{ width: 16, height: 16, accentColor: 'var(--coral)' }} />
-                  <span style={{ fontSize: 13.5, color: 'var(--ink)', textTransform: 'capitalize' }}>{ch}</span>
+                    style={{ width: 16, height: 16, marginTop: 2, accentColor: 'var(--coral)', flexShrink: 0 }} />
+                  <span>
+                    <span style={{ display: 'block', fontSize: 13.5, fontWeight: 600, color: 'var(--ink)' }}>{label}</span>
+                    <span style={{ display: 'block', fontSize: 11.5, color: 'var(--slate)', lineHeight: 1.45 }}>{hint}</span>
+                  </span>
                 </label>
               ))}
             </div>
+            {!rr.channels?.sms && !rr.channels?.email && (
+              // Chat alone (the starting setting): most requests would reach no one.
+              <p role="alert" style={{ margin: '0 0 16px', fontSize: 12, lineHeight: 1.5, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 10, padding: '8px 10px' }}>
+                {rr.channels?.chat
+                  ? 'Only Chat is ticked, so a request reaches a customer only if they’re on your website chat when it’s sent. Most won’t be. Tick SMS or Email to reach them.'
+                  : 'Nothing is ticked, so review requests won’t reach anyone. Tick SMS or Email.'}
+              </p>
+            )}
+            {(rr.channels?.sms || rr.channels?.email) && <div style={{ height: 8 }} />}
 
             <label style={L}>Message <span style={{ fontWeight: 400, color: 'var(--slate)' }}>— {'{name}'}, {'{business}'}, {'{link}'}</span></label>
             <textarea style={{ ...I, minHeight: 80, resize: 'vertical' }} value={rr.message || ''}
