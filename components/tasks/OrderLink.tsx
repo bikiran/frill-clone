@@ -12,7 +12,7 @@
 // "View" opens the whole order (OrderViewSheet), with a way to the customer's
 // conversation when we can find them.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { authFetch } from '@/lib/auth-fetch'
@@ -21,6 +21,7 @@ import { PlatformLogo, platformName } from '@/components/StoreLogo'
 import { SkClose, SkIcon, SkStyle } from '@/components/ui/SheetKit'
 import { decodeEntities } from '@/lib/html-entities'
 import { parsePrextyOrderRef, isPrextyOnline } from '@/lib/prexty-order-ref'
+import { prextyImages } from '@/lib/prexty-images-client'
 
 export type OrderSource = 'woocommerce' | 'shopify' | 'prexty'
 
@@ -139,6 +140,20 @@ export function OrderViewSheet({ companyId, orderId, orderNumber, customer, onCl
   const [order, setOrder] = useState<any>(null)
   const [error, setError] = useState('')
   const [conv, setConv] = useState<{ id: string; name: string | null } | null | undefined>(undefined)
+  // Item pictures. A register sale comes from Prexty without them, and a
+  // WooCommerce order's were on the WooCommerce site, which is now Prexty's
+  // store. So, as on the Orders page, Prexty's picture for the item's SKU
+  // (lib/prexty-images). A picture that won't load is looked up the same way,
+  // and the box shows when there's none.
+  const [pics, setPics] = useState<Record<string, string>>({})
+  const [broken, setBroken] = useState<Record<string, true>>({})
+  const asked = useRef(new Set<string>())
+  const askPrexty = useCallback((skus: unknown[]) => {
+    const ask = skus.map(s => String(s ?? '').trim()).filter(s => s && !asked.current.has(s))
+    if (!ask.length) return
+    ask.forEach(s => asked.current.add(s))
+    prextyImages(companyId, ask).then(found => { if (Object.keys(found).length) setPics(p => ({ ...p, ...found })) })
+  }, [companyId])
   useEffect(() => {
     let live = true
     ;(async () => {
@@ -152,12 +167,15 @@ export function OrderViewSheet({ companyId, orderId, orderNumber, customer, onCl
         if (!live) return
         if (!res.ok || !d.order) { setError(d.error || 'Could not load this order.'); setConv(null); return }
         setOrder(d.order)
+        const woo = !own && !orderId.startsWith('shopify-')
+        const lines: any[] = Array.isArray(d.order.line_items) ? d.order.line_items : []
+        askPrexty(lines.filter(li => woo || !(li?.image?.src || li?.image_url)).map(li => li?.sku))
         const found = await findConversation(companyId, d.order)
         if (live) setConv(found)
       } catch { if (live) { setError('Could not load this order.'); setConv(null) } }
     })()
     return () => { live = false }
-  }, [companyId, orderId])
+  }, [companyId, orderId, askPrexty])
 
   const cur = order?.currency && order.currency !== 'AUD' ? `${order.currency} ` : ''
   const m = (v: any) => `${cur}$${(parseFloat(v) || 0).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -215,12 +233,14 @@ export function OrderViewSheet({ companyId, orderId, orderNumber, customer, onCl
                 {items.map((li, i) => {
                   const q = Number(li.quantity) || 1
                   const total = parseFloat(li.total ?? li.subtotal ?? 0) || 0
-                  const img = li.image?.src || li.image_url || null
+                  const sku = String(li.sku ?? '').trim()
+                  const img = [pics[sku], li.image?.src, li.image_url].find(u => u && !broken[u]) || null
                   return (
                     <div key={li.id ?? i} className="ov-item">
                       {img
                         // eslint-disable-next-line @next/next/no-img-element
-                        ? <img src={img} alt="" className="ov-thumb" loading="lazy" />
+                        ? <img key={img} src={img} alt="" className="ov-thumb" loading="lazy"
+                            onError={() => { setBroken(b => ({ ...b, [img]: true })); askPrexty([sku]) }} />
                         : <span className="ov-thumb" aria-hidden>{SkIcon.box}</span>}
                       <span className="sk-item-t">
                         <b style={{ whiteSpace: 'normal' }}>{decodeEntities(li.name || li.product_name || 'Item')}</b>
