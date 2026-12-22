@@ -1,3 +1,4 @@
+import { parsePrextyOrderRef, colvyOrderForUi } from '@/lib/prexty-order-ref'
 import { orderDetail, posColumns } from '@/lib/prexty-pos'
 import { requireCompanyAccess } from '@/lib/company-access'
 import { NextRequest, NextResponse } from 'next/server'
@@ -34,6 +35,16 @@ export async function GET(req: NextRequest) {
     const db = admin()
     // Workspace members only (customer details, orders and refunds).
     if (!(await requireCompanyAccess(req, db, companyId)).ok) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+
+    // Prexty's own sales and online orders (prexty-sale-/prexty-web-<id>, or
+    // order-<id>): Colvy's copy, in the same shape (lib/prexty-order-ref).
+    const own = parsePrextyOrderRef(orderId)?.id || /^order-([0-9a-f-]{36})$/i.exec(orderId)?.[1]
+    if (own) {
+      const { data: row } = await db.from('orders').select('*').eq('company_id', companyId).eq('id', own).maybeSingle()
+      if (!row) return NextResponse.json({ error: 'This order is no longer in Colvy.' }, { status: 404 })
+      const { data: items } = await db.from('order_items').select('*').eq('order_id', row.id).eq('company_id', companyId).limit(200)
+      return NextResponse.json({ order: colvyOrderForUi(row, items || []) })
+    }
 
     // Shopify orders come straight from Shopify (WooCommerce's shape).
     try {

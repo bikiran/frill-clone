@@ -1,7 +1,9 @@
+import { prextyOrderRef } from '@/lib/prexty-order-ref'
 import { requireCompanyAccess } from '@/lib/company-access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { decodeEntities } from '@/lib/html-entities'
+import { queryShape } from '@/lib/order-search-query'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,105 +16,149 @@ const admin = () => createClient(
 /**
  * GET /api/orders/search?companyId=&q=
  *
- * Searches synced orders by order number, customer name/email/phone, or an item
- * name. Used by the "Link to order" picker on tasks. Reads the local tables so
- * it's fast and works offline of the store:
- *   - woocommerce_orders: online orders, plus the in-store Prexty POS sales
- *     Prexty pushes into WooCommerce (found by their sale number too, e.g. R49966);
- *   - orders (sales_channel 'shopify'): Shopify orders.
- * Each result says where it came from (`source`: woocommerce | prexty | shopify);
- * a Shopify order's id is "shopify-<id>" and a Prexty sale's "prexty-<id>".
+ * Searches synced orders by order or sale number, customer name/email/phone,
+ * or an item name. Used by the "Link to an order" picker on tasks. Reads
+ * Colvy's own tables, never a store:
+ *   - woocommerce_orders: WooCommerce orders, and the in-store Prexty sales
+ *     Prexty copied into WooCommerce before it sent them to Colvy (R49966);
+ *   - orders: Shopify orders (sales_channel 'shopify'), and Prexty's own
+ *     register sales ('pos' from Prexty: OAK1094) and online orders
+ *     ('prexty': WEB-00030);
+ *   - order_items: item names, for every store at once.
+ * Each result says where it came from (`source`: woocommerce | prexty |
+ * shopify, and `kind` for Prexty's own: in_store | online). Ids:
+ * "shopify-<id>", "prexty-sale-<id>" / "prexty-web-<id>" (lib/prexty-order-ref),
+ * "prexty-<number>" for an older copied sale, a WooCommerce order number.
+ *
+ * Fast: every lookup runs at once (one round of queries, then the answer),
+ * each a narrow filter rather than a scan; item names come through
+ * order_items' trigram index, and each order's own items with it (one join).
+ * COLVY_V447 adds the same kind of index for order numbers and names.
  */
 export async function GET(req: NextRequest) {
   try {
     const companyId = req.nextUrl.searchParams.get('companyId')
-    const q = (req.nextUrl.searchParams.get('q') || '').trim()
-    if (!companyId || q.length < 2) return NextResponse.json({ orders: [] })
+    const s = queryShape(req.nextUrl.searchParams.get('q') || '')
+    if (!companyId || s.q.length < 2) return NextResponse.json({ orders: [] })
 
     const db = admin()
     // Workspace members only (customer details, orders and refunds).
     if (!(await requireCompanyAccess(req, db, companyId)).ok) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
-    const like = `%${q}%`
-    const digits = q.replace(/\D/g, '')
 
-    // Pull a working set with the cheap column filters, then refine item-name
-    // matches in JS (line_items is JSON, awkward to filter server-side).
-    const results = new Map<string, any>()
-
-    const add = (rows: any[] | null) => {
-      for (const o of rows || []) results.set(String(o.woo_order_id || o.id), o)
+    const like = `%${s.term}%`
+    // A lookup that fails (an older schema without a column, a hiccup) just finds nothing.
+    const safe = async (run: () => any): Promise<any[]> => {
+      try { const { data, error } = await run(); return error ? [] : (data || []) } catch { return [] }
     }
+    const newest = (qb: any) => qb.order('order_date', { ascending: false })
+    const woo = () => db.from('woocommerce_orders').select('*').eq('company_id', companyId)
+    // Shopify and Prexty's own, with each order's item names (one join).
+    const ORDER_COLS = 'id, order_number, sales_channel, pos_source, pos_sale_id, external_order_id, customer_name, customer_email, customer_phone, total, status, payment_status, order_date, metadata, order_items(product_name)'
+    const own = () => db.from('orders').select(ORDER_COLS).eq('company_id', companyId).in('sales_channel', ['shopify', 'prexty', 'pos'])
 
-    // Order number — woo_order_id is an integer, so match it exactly when the
-    // query is (or contains) a number. The previous `woo_order_id::text.ilike`
-    // cast doesn't work through PostgREST, so number search silently found
-    // nothing.
-    if (digits.length >= 1) {
-      const asNum = parseInt(digits, 10)
-      if (Number.isFinite(asNum)) {
-        const { data } = await db.from('woocommerce_orders')
-          .select('*').eq('company_id', companyId).eq('woo_order_id', asNum).limit(10)
-        add(data)
-      }
-    }
-
-    // Prexty sale number (R49966, or just its digits). The V407 column may not
-    // be there on older schemas, so ignore its errors.
-    if (/\d{2,}/.test(q)) {
+    // Item names, once for every store: the orders whose lines match, fetched
+    // with the lines in one call (order_items.order_id → orders). A line that
+    // comes back without its order (the join unavailable) is fetched after.
+    const itemOrders = (async () => {
+      if (!s.hasLetters || s.term.length < 3) return [] as any[]
+      let lines: any[] = []
       try {
-        const { data, error } = await db.from('woocommerce_orders')
-          .select('*').eq('company_id', companyId)
-          .ilike('pos_sale_id', `%${q.replace(/[%,()]/g, '')}%`)
-          .order('order_date', { ascending: false }).limit(15)
-        if (!error) add(data)
-      } catch { /* column not present */ }
-    }
-
-    // Email — indexed text column.
-    {
-      const { data } = await db.from('woocommerce_orders')
-        .select('*').eq('company_id', companyId)
-        .ilike('customer_email', like)
-        .order('order_date', { ascending: false }).limit(25)
-      add(data)
-    }
-
-    // Phone — normalised suffix match against billing (column may not exist on
-    // older schemas, so ignore its errors).
-    if (digits.length >= 4) {
-      try {
-        const { data, error } = await db.from('woocommerce_orders')
-          .select('*').eq('company_id', companyId)
-          .ilike('billing_phone_norm', `%${digits.slice(-9)}%`)
-          .order('order_date', { ascending: false }).limit(25)
-        if (!error) add(data)
-      } catch { /* column not present */ }
-    }
-
-    // Customer name / item name — scan a recent window and match in JS.
-    {
-      const { data } = await db.from('woocommerce_orders')
-        .select('*').eq('company_id', companyId)
-        .order('order_date', { ascending: false }).limit(400)
-      const ql = q.toLowerCase()
-      for (const o of data || []) {
-        const b = o.billing || {}
-        const name = `${b.first_name || ''} ${b.last_name || ''}`.toLowerCase()
-        const items = Array.isArray(o.line_items)
-          ? o.line_items.map((li: any) => decodeEntities(li.name || '')).join(' ').toLowerCase() : ''
-        if (name.includes(ql) || items.includes(ql)) {
-          results.set(String(o.woo_order_id || o.id), o)
-        }
+        const { data, error } = await db.from('order_items').select(`order_id, orders(${ORDER_COLS})`).eq('company_id', companyId).ilike('product_name', like).limit(150)
+        lines = error ? await safe(() => db.from('order_items').select('order_id').eq('company_id', companyId).ilike('product_name', like).limit(150)) : (data || [])
+      } catch { return [] as any[] }
+      const found = new Map<string, any>()
+      const missing: string[] = []
+      for (const l of lines) {
+        const o = Array.isArray(l?.orders) ? l.orders[0] : l?.orders
+        if (o?.id) found.set(o.id, o)
+        else if (l?.order_id && !missing.includes(l.order_id)) missing.push(l.order_id)
       }
+      const rest = missing.filter(id => !found.has(id)).slice(0, 60)
+      if (rest.length) for (const o of await safe(() => db.from('orders').select(ORDER_COLS).eq('company_id', companyId).in('id', rest).limit(60))) found.set(o.id, o)
+      return [...found.values()].slice(0, 60)
+    })()
+
+    const asNum = s.numericOnly ? parseInt(s.digits, 10) : NaN
+    const [wooRows, ownRows, matchedByItem] = await Promise.all([
+      // ── WooCommerce
+      Promise.all([
+        Number.isFinite(asNum) ? safe(() => woo().eq('woo_order_id', asNum).limit(10)) : [],
+        // A copied Prexty sale's number (R49966, or its digits).
+        /\d{2,}/.test(s.q) ? safe(() => newest(woo().ilike('pos_sale_id', like)).limit(15)) : [],
+        !s.numericOnly ? safe(() => newest(woo().ilike('customer_email', like)).limit(20)) : [],
+        s.phoneLike && s.digits.length >= 4 ? safe(() => newest(woo().ilike('billing_phone_norm', `%${s.digits.slice(-9)}%`)).limit(20)) : [],
+        // A name, in the billing details (no scan of recent orders).
+        s.hasLetters ? safe(() => newest(woo().or([
+          `billing->>first_name.ilike.${like}`, `billing->>last_name.ilike.${like}`,
+          ...(s.nameParts ? [`and(billing->>first_name.ilike.%${s.nameParts[0]}%,billing->>last_name.ilike.%${s.nameParts[1]}%)`] : []),
+        ].join(','))).limit(20)) : [],
+        // An item name: WooCommerce orders are on the Orders board too, with their lines.
+        itemOrders.then(rows => {
+          const ids = rows.filter((o: any) => o.sales_channel === 'woocommerce' && o.external_order_id).map((o: any) => parseInt(o.external_order_id, 10)).filter(Number.isFinite)
+          return ids.length ? safe(() => woo().in('woo_order_id', ids).limit(30)) : []
+        }),
+      ]).then(sets => sets.flat()),
+      // ── Shopify and Prexty's own
+      Promise.all([
+        s.digits.length >= 1 || s.hasLetters ? safe(() => newest(own().ilike('order_number', s.numericOnly ? `%${s.digits}%` : like)).limit(15)) : [],
+        s.hasLetters ? safe(() => newest(own().or(`customer_name.ilike.${like},customer_email.ilike.${like}`)).limit(20)) : [],
+        s.phoneLike && s.digits.length >= 4 ? safe(() => newest(own().ilike('customer_phone_norm', `%${s.digits.slice(-9)}%`)).limit(15)) : [],
+      ]).then(sets => sets.flat()),
+      itemOrders,
+    ])
+
+    const orders: any[] = []
+
+    // Shopify and Prexty's own (and item matches from them).
+    const seenOwn = new Set<string>()
+    const prextyNumbers = new Set<string>()
+    for (const o of [...ownRows, ...matchedByItem]) {
+      if (!o?.id || seenOwn.has(o.id)) continue
+      const isShopify = o.sales_channel === 'shopify'
+      const isPrexty = o.sales_channel === 'prexty' || (o.sales_channel === 'pos' && o.pos_source === 'prexty')
+      if (!isShopify && !isPrexty) continue
+      seenOwn.add(o.id)
+      const items = (Array.isArray(o.order_items) ? o.order_items : []).map((l: any) => decodeEntities(l?.product_name || '')).filter(Boolean).slice(0, 4)
+      if (isShopify) {
+        orders.push({
+          order_id: `shopify-${o.external_order_id || o.id}`,
+          order_number: String(o.order_number || o.external_order_id || ''),
+          source: 'shopify',
+          customer: o.customer_name || o.customer_email || 'Customer',
+          email: o.customer_email || null, phone: o.customer_phone || null,
+          total: Number(o.total) || 0, status: o.payment_status || o.status || null, date: o.order_date, items,
+        })
+        continue
+      }
+      const inStore = o.sales_channel === 'pos'
+      const number = String(o.pos_sale_id || o.order_number || '')
+      prextyNumbers.add(number.toLowerCase())
+      orders.push({
+        order_id: prextyOrderRef(o),
+        order_number: number,
+        source: 'prexty',
+        kind: inStore ? 'in_store' : 'online',
+        outlet: inStore ? (o.metadata?.prexty?.outlet || null) : null,
+        customer: o.customer_name || o.customer_email || (inStore ? 'Walk-in' : 'Customer'),
+        email: o.customer_email || null, phone: o.customer_phone || null,
+        total: Number(o.total) || 0, status: o.payment_status || o.status || null, date: o.order_date, items,
+      })
     }
 
-    const orders: any[] = Array.from(results.values()).map((o: any) => {
+    // WooCommerce (and its copies of older Prexty sales).
+    const seenWoo = new Set<string>()
+    for (const o of wooRows) {
+      const id = String(o?.woo_order_id || o?.id || '')
+      if (!id || seenWoo.has(id)) continue
+      seenWoo.add(id)
       const b = o.billing || {}
-      const id = String(o.woo_order_id || o.id)
       const prexty = o.pos_source === 'prexty'
-      return {
+      const number = prexty && o.pos_sale_id ? String(o.pos_sale_id) : id
+      // The same sale as Prexty's own copy above: shown once, as that.
+      if (prexty && prextyNumbers.has(number.toLowerCase())) continue
+      orders.push({
         order_id: prexty ? `prexty-${id}` : id,
-        order_number: prexty && o.pos_sale_id ? String(o.pos_sale_id) : id,
+        order_number: number,
         source: prexty ? 'prexty' : 'woocommerce',
         store_number: prexty ? id : null,
         outlet: prexty ? (o.pos_outlet || null) : null,
@@ -123,57 +169,15 @@ export async function GET(req: NextRequest) {
         status: o.status,
         date: o.order_date,
         items: Array.isArray(o.line_items) ? o.line_items.map((li: any) => decodeEntities(li.name)).filter(Boolean).slice(0, 4) : [],
-      }
-    })
-
-    // Shopify orders live in the operational orders table. Each lookup is
-    // allowed to fail on its own (no Shopify store, older schema).
-    try {
-      const shop = new Map<string, any>()
-      const addShop = (rows: any[] | null) => { for (const o of rows || []) if (o?.id) shop.set(o.id, o) }
-      const base = () => db.from('orders').select('id, external_order_id, order_number, customer_name, customer_email, customer_phone, total, payment_status, status, order_date')
-        .eq('company_id', companyId).eq('sales_channel', 'shopify')
-      const safe = async (run: () => any) => { try { const { data, error } = await run(); if (!error) addShop(data) } catch { /* skip */ } }
-      const term = q.replace(/[%,()]/g, ' ').trim()
-      await Promise.all([
-        digits.length >= 1 ? safe(() => base().ilike('order_number', `%${digits}%`).order('order_date', { ascending: false }).limit(10)) : null,
-        safe(() => base().or(`customer_name.ilike.%${term}%,customer_email.ilike.%${term}%`).order('order_date', { ascending: false }).limit(20)),
-        digits.length >= 4 ? safe(() => base().ilike('customer_phone_norm', `%${digits.slice(-9)}%`).order('order_date', { ascending: false }).limit(15)) : null,
-        // An item name: the matching lines first, then their orders.
-        (async () => {
-          try {
-            const { data: lines } = await db.from('order_items').select('order_id').eq('company_id', companyId).ilike('product_name', like).limit(60)
-            const ids = [...new Set((lines || []).map((l: any) => l.order_id).filter(Boolean))].slice(0, 40)
-            if (ids.length) await safe(() => base().in('id', ids).limit(20))
-          } catch { /* skip */ }
-        })(),
-      ])
-      if (shop.size) {
-        const ids = [...shop.keys()]
-        const names = new Map<string, string[]>()
-        try {
-          const { data: lines } = await db.from('order_items').select('order_id, product_name').in('order_id', ids).limit(400)
-          for (const l of lines || []) { const a = names.get(l.order_id) || []; if (l.product_name && a.length < 4) a.push(decodeEntities(l.product_name)); names.set(l.order_id, a) }
-        } catch { /* items are optional */ }
-        for (const o of shop.values()) {
-          orders.push({
-            order_id: `shopify-${o.external_order_id || o.id}`,
-            order_number: String(o.order_number || o.external_order_id || ''),
-            source: 'shopify',
-            customer: o.customer_name || o.customer_email || 'Customer',
-            email: o.customer_email || null,
-            phone: o.customer_phone || null,
-            total: Number(o.total) || 0,
-            status: o.payment_status || o.status || null,
-            date: o.order_date,
-            items: names.get(o.id) || [],
-          })
-        }
-      }
-    } catch { /* no Shopify orders */ }
+      })
+    }
 
     // An exact order or sale number first, then newest first.
-    const exact = (o: any) => (o.order_number && (o.order_number.toLowerCase() === q.toLowerCase() || (digits && o.order_number.replace(/\D/g, '') === digits)) ? 0 : 1)
+    const ql = s.q.toLowerCase().replace(/^#/, '')
+    const exact = (o: any) => {
+      const n = String(o.order_number || '').toLowerCase()
+      return n && (n === ql || (s.numericOnly && n.replace(/\D/g, '') === s.digits)) ? 0 : 1
+    }
     orders.sort((a, b) => exact(a) - exact(b) || String(b.date || '').localeCompare(String(a.date || '')))
 
     return NextResponse.json({ orders: orders.slice(0, 30) })
