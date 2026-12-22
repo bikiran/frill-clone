@@ -10,6 +10,7 @@ import { findCustomerGoogleReview } from '@/lib/review-match'
 import { withJobLog } from '@/lib/job-log'
 import { isLiveOnPage, isMobileNumber } from '@/lib/channel-choice'
 import { readSmsOptIn, smsConsentFor } from '@/lib/channel-choice-server'
+import { DEFAULT_REVIEW_CHANNELS } from '@/lib/review-request-defaults'
 
 export const dynamic = 'force-dynamic'
 
@@ -223,7 +224,8 @@ async function run(req: NextRequest) {
           .replace(/\{business\}/g, business)
           .replace(/\{link\}/g, trackedLink)
 
-        const channels = cfg.channels || { chat: true }
+        // Saved without a choice: text and email, as the settings page starts (lib/review-request-defaults).
+        const channels = cfg.channels || DEFAULT_REVIEW_CHANNELS
 
         // ── SMS. skipChatMessage stops the send route logging its OWN row — we
         // log a single review-request card row below, stamped with the channel

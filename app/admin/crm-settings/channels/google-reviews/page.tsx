@@ -9,6 +9,7 @@ import Link from 'next/link'
 import { Icon, Star } from '@/components/integrations/ui'
 import EmptyScroll from '@/components/EmptyScroll'
 import BrandLogo from '@/components/BrandLogo'
+import { DEFAULT_REVIEW_CHANNELS } from '@/lib/review-request-defaults'
 
 export default function GoogleReviewsPage() {
   const [companyId, setCompanyId] = useState<string | null>(null)
@@ -70,7 +71,8 @@ export default function GoogleReviewsPage() {
   // Auto review-request settings
   const [rr, setRr] = useState<any>({
     enabled: false, delay_hours: 24,
-    channels: { chat: true, sms: false, email: false },
+    // Text and email from the start (lib/review-request-defaults): Chat alone reached almost no one.
+    channels: { ...DEFAULT_REVIEW_CHANNELS },
     message: "Hi {name}, thanks for shopping with {business}! If you have a moment, we'd really appreciate a quick Google review: {link}",
     review_link: '',
   })
