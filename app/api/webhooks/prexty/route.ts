@@ -16,6 +16,7 @@ import type { PrextyRefund } from '@/lib/prexty-orders'
 import { logEnquiryReopened } from '@/lib/conversation-timeline'
 import { prextyCustomerMessages } from '@/lib/prexty-messages'
 import { prextyMemberCode } from '@/lib/prexty-member'
+import { prextyQuoteText } from '@/lib/prexty-quote'
 import { prextyLineExtras } from '@/lib/prexty-lines'
 
 export const dynamic = 'force-dynamic'
@@ -35,6 +36,9 @@ const admin = () => createClient(
 // because Prexty's exact webhook shape isn't fixed yet — every field Colvy needs
 // (order id/number, status, total, outlet, customer email/phone) is picked from
 // the common carriers.
+//
+// Text quote (event "quote.text", lib/prexty-quote): the customer is texted
+// Prexty's signed link to an open quote. Not kept as a receipt or a sale.
 //
 // Text receipt (event "receipt.text"): the register's Text receipt button sends
 // the sale with { text_receipt: { to: <mobile> } }. The sale is kept as usual,
@@ -174,6 +178,16 @@ export async function POST(req: NextRequest) {
     if (evt === 'member.code') {
       await logWebhookEvent({ source: 'prexty', eventType: evt, companyId, payload: { to: phoneKey(String(body?.to || '')) ? `…${phoneKey(String(body?.to || '')).slice(-3)}` : null } })
       return NextResponse.json(await prextyMemberCode(db, companyId, body, { origin: new URL(req.url).origin }))
+    }
+
+    // Prexty's Text quote button: text the customer a link to an open quote
+    // (lib/prexty-quote). A quote is not a sale, so it is handled here, before
+    // the sale parsing below: no receipt is kept and the Orders board never
+    // sees it. Only the quote number and the last digits of the mobile are logged.
+    if (evt === 'quote.text') {
+      const to = phoneKey(String(body?.text_quote?.to || ''))
+      await logWebhookEvent({ source: 'prexty', eventType: evt, companyId, payload: { quote: body?.quote_no ?? body?.id ?? null, to: to ? `…${to.slice(-3)}` : null } })
+      return NextResponse.json(await prextyQuoteText(db, companyId, body, { origin: new URL(req.url).origin }))
     }
 
     // Customer created/updated in Prexty → upsert a Colvy contact (no order).
