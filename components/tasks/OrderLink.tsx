@@ -5,12 +5,14 @@
 // card that shows the linked order. Shared by the task panel and New task.
 //
 // Where an order came from rides on its id, so no extra column is needed:
-// "shopify-<id>" is a Shopify order, "prexty-<id>" a Prexty sale, and anything
-// else a WooCommerce order (every order linked before Prexty and Shopify could be).
+// "shopify-<id>" is a Shopify order; "prexty-sale-<id>" / "prexty-web-<id>" a
+// Prexty register sale / online order, Colvy's own copy (lib/prexty-order-ref);
+// "prexty-<number>" a Prexty sale copied into WooCommerce (before Prexty sent
+// them to Colvy); anything else a WooCommerce order.
 // "View" opens the whole order (OrderViewSheet), with a way to the customer's
 // conversation when we can find them.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { authFetch } from '@/lib/auth-fetch'
@@ -18,6 +20,7 @@ import { supabase } from '@/lib/supabase'
 import { PlatformLogo, platformName } from '@/components/StoreLogo'
 import { SkClose, SkIcon, SkStyle } from '@/components/ui/SheetKit'
 import { decodeEntities } from '@/lib/html-entities'
+import { parsePrextyOrderRef, isPrextyOnline } from '@/lib/prexty-order-ref'
 
 export type OrderSource = 'woocommerce' | 'shopify' | 'prexty'
 
@@ -39,6 +42,8 @@ export function LinkedOrderCard({ companyId, orderId, orderNumber, customer, tot
   onRemove: () => void; removeClassName?: string
 }) {
   const src = orderSource(orderId)
+  // A register sale is a "Sale"; a Prexty online order is an "Order" like any store's.
+  const sale = src === 'prexty' && !isPrextyOnline(orderId)
   const [viewing, setViewing] = useState(false)
   const canView = !!(companyId && orderId)
   return (
@@ -46,12 +51,12 @@ export function LinkedOrderCard({ companyId, orderId, orderNumber, customer, tot
     // React; only clicks on the card itself open it (closing must stay closed).
     <div className={`ol-card${canView ? ' can-view' : ''}`} onClick={e => { if (canView && e.currentTarget.contains(e.target as Node)) setViewing(true) }} role={canView ? 'button' : undefined} tabIndex={canView ? 0 : undefined}
       onKeyDown={e => { if (canView && (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); setViewing(true) } }}
-      aria-label={canView ? `View ${src === 'prexty' ? 'sale' : 'order'} #${orderNumber}` : undefined}>
+      aria-label={canView ? `View ${sale ? 'sale' : 'order'} #${orderNumber}` : undefined}>
       <style href="colvy-order-link" precedence="default">{OL_CSS}</style>
       <span className="ol-logo" title={platformName(src)}><PlatformLogo platform={src} size={36} /></span>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div className="ol-card-t">{src === 'prexty' ? 'Sale' : 'Order'} #{orderNumber}</div>
-        <div className="ol-card-s">{[platformName(src) + (src === 'prexty' ? ' · in store' : ''), customer, total != null && total !== '' ? money(total) : ''].filter(Boolean).join(' · ')}</div>
+        <div className="ol-card-t">{sale ? 'Sale' : 'Order'} #{orderNumber}</div>
+        <div className="ol-card-s">{[platformName(src) + (src === 'prexty' ? (sale ? ' · in store' : ' · online') : ''), customer, total != null && total !== '' ? money(total) : ''].filter(Boolean).join(' · ')}</div>
       </div>
       {canView && <button type="button" className={removeClassName} onClick={e => { e.stopPropagation(); setViewing(true) }} style={{ height: 30, fontSize: 12.5 }}>View</button>}
       <button type="button" className={removeClassName} onClick={e => { e.stopPropagation(); onRemove() }} style={{ height: 30, fontSize: 12.5, color: '#dc2626' }}>Remove</button>
@@ -130,6 +135,7 @@ export function OrderViewSheet({ companyId, orderId, orderNumber, customer, onCl
 }) {
   const router = useRouter()
   const src = orderSource(orderId)
+  const sale = src === 'prexty' && !isPrextyOnline(orderId)
   const [order, setOrder] = useState<any>(null)
   const [error, setError] = useState('')
   const [conv, setConv] = useState<{ id: string; name: string | null } | null | undefined>(undefined)
@@ -137,8 +143,10 @@ export function OrderViewSheet({ companyId, orderId, orderNumber, customer, onCl
     let live = true
     ;(async () => {
       try {
-        // A Prexty sale is a WooCommerce order underneath; Shopify keeps its prefix.
-        const id = orderId.replace(/^prexty-/, '')
+        // Prexty's own sale or order: Colvy's copy (order-<id>). An older Prexty
+        // sale is a WooCommerce order underneath; Shopify keeps its prefix.
+        const own = parsePrextyOrderRef(orderId)
+        const id = own ? `order-${own.id}` : orderId.replace(/^prexty-/, '')
         const res = await authFetch(`/api/orders/detail?companyId=${encodeURIComponent(companyId)}&orderId=${encodeURIComponent(id)}`)
         const d = await res.json().catch(() => ({}))
         if (!live) return
@@ -177,10 +185,10 @@ export function OrderViewSheet({ companyId, orderId, orderNumber, customer, onCl
         <div className="sk-head">
           <span className="ol-logo ov-badge" aria-hidden><PlatformLogo platform={src} size={44} /></span>
           <div style={{ minWidth: 0 }}>
-            <h2 id="ov-title">{src === 'prexty' ? 'Sale' : 'Order'} #{orderNumber}</h2>
+            <h2 id="ov-title">{sale ? 'Sale' : 'Order'} #{orderNumber}</h2>
             <p className="sk-sub ov-sub">
               {status && <span className="ov-tag" style={{ ['--tag' as any]: STATUS_TONE[status.toLowerCase()] || '#71717a' }}><span className="ov-tag-dot" />{status.replace(/[-_]/g, ' ')}</span>}
-              <span>{[platformName(src) + (src === 'prexty' ? ' · in store' : ''), when(order?.date_created || order?.order_date)].filter(Boolean).join(' · ')}</span>
+              <span>{[platformName(src) + (src === 'prexty' ? (sale ? ' · in store' : ' · online') : ''), when(order?.date_created || order?.order_date)].filter(Boolean).join(' · ')}</span>
             </p>
           </div>
           <SkClose onClick={onClose} />
@@ -304,14 +312,29 @@ export function OrderSearchModal({ companyId, onClose, onPick, zIndex = 10050 }:
   const [results, setResults] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
   const [only, setOnly] = useState<OrderSource | 'all'>('all')
+  // Answers already had, by query: going back to one (a backspace) is instant.
+  const cache = useRef(new Map<string, any[]>())
   useEffect(() => {
-    if (q.trim().length < 2) { setResults([]); setLoading(false); return }
+    const term = q.trim()
+    if (term.length < 2) { setResults([]); setLoading(false); return }
+    const had = cache.current.get(term.toLowerCase())
+    if (had) { setResults(had); setLoading(false); return }
     setLoading(true)
+    // A short pause for typing, and a search typed past is dropped, so only the
+    // latest one's answer lands (an older, slower one can't overwrite it).
+    const ctl = new AbortController()
     const t = setTimeout(async () => {
-      try { const res = await authFetch(`/api/orders/search?companyId=${companyId}&q=${encodeURIComponent(q.trim())}`); const d = await res.json(); setResults(d.orders || []) }
-      catch { setResults([]) } finally { setLoading(false) }
-    }, 300)
-    return () => clearTimeout(t)
+      try {
+        const res = await authFetch(`/api/orders/search?companyId=${encodeURIComponent(companyId)}&q=${encodeURIComponent(term)}`, { signal: ctl.signal })
+        const d = await res.json()
+        if (ctl.signal.aborted) return
+        const list = d.orders || []
+        if (res.ok) cache.current.set(term.toLowerCase(), list)
+        setResults(list)
+      } catch { if (!ctl.signal.aborted) setResults([]) }
+      finally { if (!ctl.signal.aborted) setLoading(false) }
+    }, 150)
+    return () => { clearTimeout(t); ctl.abort() }
   }, [q, companyId])
 
   const counts = useMemo(() => {
@@ -335,7 +358,7 @@ export function OrderSearchModal({ companyId, onClose, onPick, zIndex = 10050 }:
           <span className="sk-badge" aria-hidden>{SkIcon.cart}</span>
           <div style={{ minWidth: 0 }}>
             <h3 id="ol-title">Link to an order</h3>
-            <p className="sk-sub">Search your WooCommerce and Shopify orders, and Prexty in-store sales.</p>
+            <p className="sk-sub">Search your WooCommerce, Shopify and Prexty orders, and Prexty in-store sales.</p>
           </div>
           <SkClose onClick={onClose} />
         </div>
@@ -367,12 +390,13 @@ export function OrderSearchModal({ companyId, onClose, onPick, zIndex = 10050 }:
           {typed && !loading && results.length === 0 && <p className="ol-msg">No orders match &ldquo;{q.trim()}&rdquo;.</p>}
           {shown.map(o => {
             const src = orderSource(o.order_id, o.source)
-            const sub = [o.customer, src === 'prexty' ? ['In store', o.outlet].filter(Boolean).join(' · ') : o.status, when(o.date)].filter(Boolean).join(' · ')
+            const sale = src === 'prexty' && !isPrextyOnline(o.order_id, o.kind)
+            const sub = [o.customer, sale ? ['In store', o.outlet].filter(Boolean).join(' · ') : src === 'prexty' ? ['Online store', o.status].filter(Boolean).join(' · ') : o.status, when(o.date)].filter(Boolean).join(' · ')
             return (
               <button key={o.order_id} type="button" className="ol-row" onClick={() => onPick({ ...o, source: src })}>
                 <span className="ol-logo" title={platformName(src)}><PlatformLogo platform={src} size={36} /></span>
                 <span className="sk-item-t">
-                  <b>{src === 'prexty' ? 'Sale' : 'Order'} #{o.order_number}{src === 'prexty' && o.store_number && o.store_number !== o.order_number ? <span className="ol-alt"> · online #{o.store_number}</span> : null}</b>
+                  <b>{sale ? 'Sale' : 'Order'} #{o.order_number}{sale && o.store_number && o.store_number !== o.order_number ? <span className="ol-alt"> · online #{o.store_number}</span> : null}</b>
                   <small>{sub}</small>
                   {o.items?.length > 0 && <small className="ol-items">{o.items.join(', ')}</small>}
                 </span>
