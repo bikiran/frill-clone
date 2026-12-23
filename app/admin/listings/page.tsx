@@ -386,7 +386,7 @@ function ListingEditor({ initial, companyId, taken, onClose, onSaved }: { initia
     if (p.image && !photos.includes(p.image)) setPhotos(ph => (ph.length < MAX_PHOTOS ? [p.image as string, ...ph] : ph))
     const desc = String(p.short_description || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
     if (!description.trim() && desc) setDescription(desc)
-    setProduct({ platform: p.source === 'shopify' ? 'shopify' : 'woocommerce', id: String(p.id), name: p.name, url: p.permalink || null })
+    setProduct({ platform: p.source === 'shopify' || p.source === 'prexty' ? p.source : 'woocommerce', id: String(p.id), name: p.name, url: p.permalink || null })
   }
 
   const save = async () => {
@@ -466,7 +466,7 @@ function ListingEditor({ initial, companyId, taken, onClose, onSaved }: { initia
   )
 }
 
-/** Copy the details from a product in the connected WooCommerce or Shopify store. */
+/** Copy the details from a product in Prexty, or the connected WooCommerce or Shopify store. */
 function ProductPicker({ companyId, onPick, picked, onClear }: { companyId: string; onPick: (p: Product) => void; picked: Listing['product']; onClear: () => void }) {
   const [store, setStore] = useState<boolean | null>(null)
   const [q, setQ] = useState('')
@@ -474,13 +474,13 @@ function ProductPicker({ companyId, onPick, picked, onClear }: { companyId: stri
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     // Is a store connected? (no store → this section isn't shown)
-    api(`/api/orders/products?companyId=${companyId}&q=`).then(() => setStore(true), (e: any) => setStore(e?.status === 404 ? false : true))
+    api(`/api/orders/products?companyId=${companyId}&q=&prefer=prexty`).then(() => setStore(true), (e: any) => setStore(e?.status === 404 ? false : true))
   }, [companyId])
   useEffect(() => {
     if (!store || q.trim().length < 2) { setResults([]); return }
     const t = setTimeout(async () => {
       setBusy(true)
-      try { const d = await api(`/api/orders/products?companyId=${companyId}&q=${encodeURIComponent(q.trim())}`); setResults((d.products || []).slice(0, 6).map((p: any) => ({ ...p, source: d.source === 'shopify' ? 'shopify' : 'woocommerce' }))) }
+      try { const d = await api(`/api/orders/products?companyId=${companyId}&q=${encodeURIComponent(q.trim())}&prefer=prexty`); setResults((d.products || []).slice(0, 6).map((p: any) => ({ ...p, source: d.source === 'shopify' || d.source === 'prexty' ? d.source : 'woocommerce' }))) }
       catch { setResults([]) } finally { setBusy(false) }
     }, 250)
     return () => clearTimeout(t)

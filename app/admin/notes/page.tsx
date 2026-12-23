@@ -15,6 +15,7 @@ import { toPublicUrl } from '@/lib/storage-url'
 import VoiceBlocks from '@/components/VoiceBlocks'
 import NoteComments from '@/components/NoteComments'
 import ChecklistProductPicker, { type PickerProduct } from '@/components/ChecklistProductPicker'
+import { prextyImages } from '@/lib/prexty-images-client'
 import { notebookOf, visibleTags, withNotebook, listNotebooks } from '@/lib/notebooks'
 import { confirmDialog } from '@/components/ConfirmDialog'
 import { renderNotePrintHtml, noteBodyForPrint } from '@/lib/note-print'
@@ -93,6 +94,16 @@ const presetIso = (days: number, h = 9) => { const d = new Date(); d.setDate(d.g
 
 export default function NotesPage() {
   const { companyId, user, loading } = useCompanyUser()
+  // A product item's picture that won't load (WooCommerce's, from a store the
+  // business has moved to Prexty): Prexty's picture for its SKU instead, shown
+  // here only; the note keeps what it saved. lib/prexty-images.
+  const [swapPics, setSwapPics] = useState<Record<string, string | null>>({})
+  const pictureFailed = (url: string, sku?: string | null) => {
+    if (url in swapPics) { if (swapPics[url] !== null) setSwapPics(m => ({ ...m, [url]: null })); return }
+    setSwapPics(m => ({ ...m, [url]: null }))
+    const s = String(sku || '').trim()
+    if (s && companyId) prextyImages(companyId, [s]).then(found => { if (found[s] && found[s] !== url) setSwapPics(m => ({ ...m, [url]: found[s] })) })
+  }
   const me = user?.user_metadata?.display_name || user?.email?.split('@')[0] || 'Me'
   const [tab, setTab] = useState<'notes' | 'reminders' | 'trash'>('notes')
   const [list, setList] = useState<Note[]>([])
@@ -1003,7 +1014,13 @@ export default function NotesPage() {
                         {c.done && <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>}
                       </button>
                       {/* Product items show a thumbnail inline, like the mobile app. */}
-                      {c.productId != null && c.image && <img src={c.image} alt="" style={{ width: 30, height: 30, borderRadius: 7, objectFit: 'cover', flexShrink: 0, border: '1px solid var(--border)' }} />}
+                      {c.productId != null && c.image && (() => {
+                        const src = c.image in swapPics ? swapPics[c.image] : c.image
+                        const pic = { width: 30, height: 30, borderRadius: 7, flexShrink: 0, border: '1px solid var(--border)' } as const
+                        return src
+                          ? <img key={src} src={src} alt="" style={{ ...pic, objectFit: 'cover' }} onError={() => pictureFailed(c.image as string, c.sku)} />
+                          : <span aria-hidden style={{ ...pic, background: 'var(--surface, #f4f4f5)' }} />
+                      })()}
                       <input className="nchk-input" value={c.text} onChange={e => queueSave({ ...note, checklist: note.checklist.map(x => x.id === c.id ? { ...x, text: e.target.value } : x) })}
                         placeholder="List item" style={{ color: c.done ? 'var(--slate)' : 'var(--ink)', textDecoration: c.done ? 'line-through' : 'none' }} />
                       {c.ai && (

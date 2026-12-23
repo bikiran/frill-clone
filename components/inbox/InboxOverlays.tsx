@@ -62,7 +62,7 @@ export default function InboxOverlays() {
     showMediaRequest, showMergePicker, showPod, showProducts, showRecordSale, showSchedule,
     showScheduleMsg, showTimeline, showToast, showTracking, snoozeConv, stageQrMedia,
     stageSelectedMedia, storyView, teamMembers, toast, togglePin, user,
-    openOrderInPanel, storeConnected,
+    openOrderInPanel, storeConnected, productsConnected,
   } = useInbox()
   // A DOA claim was processed: reload the conversation (its claim note, the
   // order's new status) once the panel closes. Reloading straight away closed
@@ -240,7 +240,7 @@ export default function InboxOverlays() {
       {/* Product search — look a product up and send its price or buy link.
           No scrim: the chat stays usable beside it. Above the Feedback tab and
           Colvy orb; the toast (same layer, later in the page) still shows on top. */}
-      {showProducts && selected && storeConnected && (() => {
+      {showProducts && selected && productsConnected && (() => {
         const q = productQuery.trim()
         const pending = q.length >= 2 && productSearchedFor !== q && !productError
         const noMatch = q.length >= 2 && !pending && !productSearching && !productError && products.length === 0

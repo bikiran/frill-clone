@@ -970,7 +970,9 @@ export function useInboxController() {
     setProductError('')
     try {
       // stores=1: each product's stock at each store, where that's set up.
-      const res = await authFetch(`/api/orders/products?companyId=${companyId}&q=${encodeURIComponent(productQuery.trim())}&stores=1`)
+      // prefer=prexty: Prexty's products, live, when it's connected, each size
+      // on its own row (flat=1), since a size has its own price and stock.
+      const res = await authFetch(`/api/orders/products?companyId=${companyId}&q=${encodeURIComponent(productQuery.trim())}&stores=1&prefer=prexty&flat=1`)
       const d = await res.json()
       if (!res.ok) {
         // Say WHY instead of silently showing "no products found".
@@ -1723,6 +1725,8 @@ export function useInboxController() {
   // tab needs orders (a store, or Prexty's in-store sales). lib/store-status.
   const storeStatus = useStoreStatus(companyId)
   const storeConnected = storeStatus.store
+  // Products to search, send and wait for: a store, or Prexty (lib/prexty-picker).
+  const productsConnected = storeStatus.products
   const ordersConnected = storeStatus.orders
   useEffect(() => { if (!ordersConnected && activePanel === 'orders') setActivePanel('info') }, [ordersConnected, activePanel])
   // An order to bring into view in the panel's Orders tab (a delivery's Order
@@ -7107,7 +7111,7 @@ export function useInboxController() {
   const themeSolid = igThemeActive ? '#C13584' : msgrThemeActive ? '#006AFF' : 'var(--coral)'
 
   return {
-    EMOJIS, storeConnected, ordersConnected, abandonedCarts, activeCall, activeChannel, activeFilterCount, activePanel, addrToString, orderFocus, setOrderFocus, openOrderInPanel,
+    EMOJIS, storeConnected, productsConnected, ordersConnected, abandonedCarts, activeCall, activeChannel, activeFilterCount, activePanel, addrToString, orderFocus, setOrderFocus, openOrderInPanel,
     afterOrderRefund, agentFaceOf, agentNameOf, agentTeam, agentTyping, aiDraft, aiSavedFields, aiSummary,
     aiTodos, answeringRole, anyExpiring, applyBulkExpiry, applyMention, applyQuickResponse,
     assignArrows, assignFilter, assignScrollRef, assignSearch, assignTo, attToken,

@@ -19,7 +19,7 @@
 export type ListingSource = 'facebook_marketplace' | 'gumtree' | 'ebay' | 'other'
 export type ListingCondition = 'new' | 'like_new' | 'good' | 'fair'
 export type ListingStatus = 'active' | 'sold' | 'hidden'
-export type ListingProduct = { platform: 'woocommerce' | 'shopify'; id: string; name: string; url: string | null }
+export type ListingProduct = { platform: 'woocommerce' | 'shopify' | 'prexty'; id: string; name: string; url: string | null }
 
 export type Listing = {
   id: string
@@ -335,7 +335,7 @@ export function cleanListing(raw: any): CleanListing {
   if (extRaw && !external_url) return fail('The listing link should start with https://')
   let product: ListingProduct | null = null
   const p = raw?.product
-  if (p && (p.platform === 'woocommerce' || p.platform === 'shopify') && p.id !== undefined && p.id !== null && String(p.id).trim()) {
+  if (p && (p.platform === 'woocommerce' || p.platform === 'shopify' || p.platform === 'prexty') && p.id !== undefined && p.id !== null && String(p.id).trim()) {
     product = { platform: p.platform, id: String(p.id).slice(0, 64), name: clip(p.name, 200), url: httpUrl(p.url) }
   }
   return {

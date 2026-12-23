@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import ProductResults, { useProductSearch } from '@/components/ProductResults'
+import { optionText } from '@/lib/product-catalog'
 
 // Product search + barcode scan for adding store products to a note's checklist.
 // Mirrors the mobile "Add products" sheet: the synced catalogue is searched on
@@ -20,7 +21,8 @@ export default function ChecklistProductPicker({ companyId, open, onClose, added
 }) {
   const [q, setQ] = useState('')
   const [scanErr, setScanErr] = useState('')
-  const { results, loading, error } = useProductSearch(companyId, q, { enabled: open })
+  // Prexty's products and stock, live, when it's connected (lib/prexty-picker).
+  const { results, loading, error } = useProductSearch(companyId, q, { enabled: open, prefer: 'prexty' })
   const err = scanErr || error
   const [scanning, setScanning] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -113,7 +115,7 @@ export default function ChecklistProductPicker({ companyId, open, onClose, added
           {companyId && (
             <ProductResults results={results} companyId={companyId} addedIds={addedIds}
               onAdd={(p, v) => onAdd(v ? {
-                id: v.id, name: v.attributes ? `${p.name} — ${v.attributes}` : p.name,
+                id: v.id, name: v.attributes ? `${p.name} — ${optionText(v.attributes)}` : p.name,
                 sku: v.sku || p.sku, price: v.price, image: v.image || p.image,
                 stock_status: v.stock_status, stock_quantity: v.stock_quantity,
               } : p)} />
