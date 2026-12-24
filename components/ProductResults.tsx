@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import {
-  type CatalogProduct, type Variation, fmtPrice, isVariable, loadCatalog, loadVariations,
+  type CatalogProduct, type Variation, type Prefer, fmtPrice, isVariable, optionText, loadCatalog, loadVariations,
   searchCatalog, searchServer, stockColor, stockLabel,
 } from '@/lib/product-catalog'
 
@@ -12,8 +12,8 @@ const EASE = 'cubic-bezier(.32,.72,0,1)'
  * Product search as you type: on the device from the synced catalogue, or the
  * server search (debounced) until a catalogue exists.
  */
-export function useProductSearch(companyId: string | null | undefined, query: string, opts: { integrationId?: string | null; enabled?: boolean } = {}) {
-  const { integrationId = null, enabled = true } = opts
+export function useProductSearch(companyId: string | null | undefined, query: string, opts: { integrationId?: string | null; enabled?: boolean; prefer?: Prefer } = {}) {
+  const { integrationId = null, enabled = true, prefer = null } = opts
   const [catalog, setCatalog] = useState<CatalogProduct[] | null>(null)
   const [results, setResults] = useState<CatalogProduct[]>([])
   const [loading, setLoading] = useState(false)
@@ -23,9 +23,9 @@ export function useProductSearch(companyId: string | null | undefined, query: st
     if (!enabled || !companyId) return
     let live = true
     setCatalog(null)
-    loadCatalog(companyId, integrationId).then(list => { if (live) setCatalog(list) })
+    loadCatalog(companyId, integrationId, prefer).then(list => { if (live) setCatalog(list) })
     return () => { live = false }
-  }, [companyId, integrationId, enabled])
+  }, [companyId, integrationId, enabled, prefer])
 
   useEffect(() => {
     if (!enabled || !companyId) return
@@ -34,12 +34,12 @@ export function useProductSearch(companyId: string | null | undefined, query: st
     if (catalog?.length) { setResults(searchCatalog(catalog, s)); setLoading(false); setError(''); return }
     setLoading(true)
     const t = setTimeout(async () => {
-      try { setResults(await searchServer(companyId, s, integrationId)); setError('') }
+      try { setResults(await searchServer(companyId, s, integrationId, prefer)); setError('') }
       catch (e: any) { setError(e?.message || 'Search failed'); setResults([]) }
       finally { setLoading(false) }
     }, 300)
     return () => clearTimeout(t)
-  }, [query, catalog, companyId, integrationId, enabled])
+  }, [query, catalog, companyId, integrationId, enabled, prefer])
 
   return { results, loading, error, ready: catalog !== null }
 }
@@ -126,7 +126,7 @@ export default function ProductResults({ results, companyId, integrationId, adde
                       <div key={String(v.id)} className="prd-row" onClick={() => onAdd(p, v)}
                         style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 6px', margin: '0 -6px', borderTop: '1px solid var(--border)', cursor: 'pointer', borderRadius: 8 }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
-                          <span style={{ display: 'inline-block', maxWidth: '100%', padding: '2px 9px', borderRadius: 20, background: 'var(--peach)', color: 'var(--coral)', fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.attributes || 'Option'}</span>
+                          <span style={{ display: 'inline-block', maxWidth: '100%', padding: '2px 9px', borderRadius: 20, background: 'var(--peach)', color: 'var(--coral)', fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{optionText(v.attributes) || 'Option'}</span>
                           <p style={{ margin: '3px 0 0', fontSize: 11.5, color: 'var(--slate)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {v.sku ? `SKU ${v.sku} · ` : ''}<span style={{ color: stockColor(v), fontWeight: 600 }}>{stockLabel(v)}</span>{v.stock_quantity != null ? ` · ${v.stock_quantity} available` : ''}
                           </p>

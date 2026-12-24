@@ -4,6 +4,7 @@ import { requireCompanyAccess } from '@/lib/company-access'
 import { WooCommerceService } from '@/lib/woocommerce-service'
 import { productForUi, variationsForUi } from '@/lib/shopify-products'
 import { attachStoreStock } from '@/lib/outlet-stock-server'
+import { prextyAnswer } from '@/lib/prexty-picker'
 
 function admin() {
   return createClient(
@@ -156,6 +157,9 @@ async function searchShopify(companyId: string, integrationId: string, query: st
 // GET ?companyId=&catalog=1  → the whole synced catalogue (on-device search)
 // &stores=1 on a search adds each product's stock at each store, where the
 // business has set up stock by store (the inbox product panel's chips).
+// &prefer=prexty: with Prexty connected, the products come from Prexty, live
+// (lib/prexty-picker), for the pickers that only show or send products. Create
+// Order leaves it off: its orders need the store's own product ids.
 export async function GET(req: NextRequest) {
   try {
     const companyId = req.nextUrl.searchParams.get('companyId')
@@ -167,6 +171,14 @@ export async function GET(req: NextRequest) {
     if (!companyId) return NextResponse.json({ error: 'Missing companyId' }, { status: 400 })
     // It searched any workspace's store for whoever asked; only its members now.
     if (!(await requireCompanyAccess(req, admin(), companyId)).ok) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+
+    // Prexty, when asked for, or for a Prexty product's options (prexty:p12).
+    // Null: Prexty isn't connected or couldn't be asked, so the store answers.
+    const fromPrexty = await prextyAnswer(admin(), companyId, {
+      prefer: req.nextUrl.searchParams.get('prefer') === 'prexty', flat: req.nextUrl.searchParams.get('flat') === '1',
+      q, productId, catalog: wantCatalog, stores: wantStores,
+    })
+    if (fromPrexty) return NextResponse.json(fromPrexty)
 
     // A Shopify store asked for by id, or the only kind of store connected,
     // answers from the synced Shopify catalogue.

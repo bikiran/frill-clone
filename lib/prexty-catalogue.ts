@@ -59,8 +59,9 @@ const ids = (list: (number | string)[]) => Array.from(new Set(list.map(Number).f
 
 // Words only: "Discus – Large" searches "Discus Large" (Prexty matches every word, options' names included).
 const searchWords = (q: string) => String(q || '').split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).join(' ').slice(0, 120)
-export const searchPrexty = (integ: PrextyIntegration, q: string, fetcher?: typeof fetch) =>
-  searchWords(q) ? ask(integ, { search: searchWords(q), paginate: '30' }, fetcher) : Promise.resolve([] as PrextyRow[])
+// size: how many options Prexty sends back (one of its page sizes: 10, 20, 30, 50, 100).
+export const searchPrexty = (integ: PrextyIntegration, q: string, fetcher?: typeof fetch, size: 30 | 50 | 100 = 30) =>
+  searchWords(q) ? ask(integ, { search: searchWords(q), paginate: String(size) }, fetcher) : Promise.resolve([] as PrextyRow[])
 // Only what was asked for: a Prexty from before these filters answers with every product.
 const only = (rows: PrextyRow[] | null, keep: (r: PrextyRow) => boolean) => (rows ? rows.filter(keep) : null)
 export const prextyByIds = async (integ: PrextyIntegration, list: (number | string)[], fetcher?: typeof fetch) =>
@@ -193,4 +194,70 @@ export async function prextyCheckStock(db: any, ctx: StockCtx, integ: PrextyInte
     }
   })
   return withStoreStock({ products }, { byProduct, byOption }, { index, asked: opts.asked, contextOutletId: await contextOutletId(db, ctx.companyId, ctx).catch(() => null) })
+}
+
+// ── The store pickers (/api/orders/products?prefer=prexty) ──────────────────
+
+/**
+ * An option in the shape a WooCommerce variation has in the pickers (checklist
+ * "Add products", the phone's waitlist sizes): its own price, stock, picture
+ * and, where set up, stock at each store. "Option: Large / Blue" reads as
+ * "Large / Blue" where the pickers show a size.
+ */
+export function pickerOption(r: PrextyRow, index: StoreIndex | null) {
+  const price = rowPrice(r)
+  return {
+    id: optionKey(r), source: 'prexty' as const, prexty_product_id: r.product_id, prexty_variant_id: r.id,
+    sku: r.sku || null, attributes: `Option: ${optionName(r) || r.name}`,
+    price, regular_price: price, sale_price: null, on_sale: false,
+    image: rowImage(r),
+    stock_status: rowInStock(r) ? 'instock' : 'outofstock', stock_quantity: rowQty(r), manage_stock: r.track_inventory !== false,
+    stores: rowStores(r, index),
+  }
+}
+
+/**
+ * Prexty's products in the shape every picker already reads from WooCommerce
+ * (id, name, sku, type, price, stock_status, stock_quantity, manage_stock,
+ * image, permalink, has_variations…), plus Prexty's ids. A product with
+ * several options is "variable": its price is the lowest option's, its options
+ * come with it (and from ?productId=prexty:p<id>), and its stores add theirs up.
+ *
+ * flat: each option on its own row instead ("Discus – Large"), for pickers
+ * that send one item's price and stock to a customer (the inbox and the phone's
+ * product search).
+ */
+export function pickerProducts(rows: PrextyRow[], query: string, index: StoreIndex | null, opts: { limit?: number; flat?: boolean } = {}) {
+  const top = rankProducts(groupProducts(rows), query, opts.limit ?? 20)
+  const base = { short_description: '', variation_ids: [] as number[] }
+  if (opts.flat) {
+    return top.flatMap(p => {
+      const link = p.options.find(o => o.url)?.url || null
+      return p.options.map(o => {
+        const { attributes: _a, ...one } = pickerOption(o, index)
+        return { ...base, ...one, name: rowLabel({ name: p.name, variant: o.variant }), type: 'simple', has_variations: false, permalink: o.url || link }
+      })
+    }).slice(0, 40)
+  }
+  return top.map(p => {
+    const one = p.options.length === 1 && !optionName(p.options[0]) ? p.options[0] : null
+    const link = p.options.find(o => o.url)?.url || null
+    const image = p.options.map(rowImage).find(Boolean) || null
+    if (one) {
+      const { attributes: _a, ...o } = pickerOption(one, index)
+      return { ...base, ...o, name: p.name, type: 'simple', has_variations: false, image: o.image || image, permalink: one.url || link }
+    }
+    const options = p.options.map(o => pickerOption(o, index))
+    const prices = options.map(o => o.price).filter((n): n is number => n != null)
+    const from = prices.length ? Math.min(...prices) : null
+    return {
+      ...base, id: productKey(p.productId), source: 'prexty' as const, prexty_product_id: p.productId, prexty_variant_id: null,
+      name: p.name, sku: null, type: 'variable', has_variations: true,
+      price: from, regular_price: from, sale_price: null, on_sale: false,
+      image, permalink: link,
+      stock_status: options.some(o => o.stock_status === 'instock') ? 'instock' : 'outofstock', stock_quantity: null, manage_stock: false,
+      stores: sumStores(options.map(o => o.stores)),
+      variations: options,
+    }
+  })
 }

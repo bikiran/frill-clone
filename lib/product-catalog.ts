@@ -25,8 +25,15 @@ export const fmtPrice = (v: any) => {
 
 export const isVariable = (p: CatalogProduct) => !!p.has_variations || p.type === 'variable'
 
-const qs = (companyId: string, integrationId?: string | null) =>
-  `companyId=${encodeURIComponent(companyId)}${integrationId ? `&integrationId=${encodeURIComponent(integrationId)}` : ''}`
+// A Prexty option's attributes read "Option: Large / Blue": just "Large / Blue".
+export const optionText = (attributes?: string | null) => String(attributes || '').replace(/^Option:\s*/, '')
+
+// prefer 'prexty': with Prexty connected, its products, live, instead of the
+// store's copy (see lib/prexty-picker). For pickers that only show products;
+// Create Order leaves it off.
+export type Prefer = 'prexty' | null | undefined
+const qs = (companyId: string, integrationId?: string | null, prefer?: Prefer) =>
+  `companyId=${encodeURIComponent(companyId)}${integrationId ? `&integrationId=${encodeURIComponent(integrationId)}` : ''}${prefer ? `&prefer=${prefer}` : ''}`
 
 const TTL = 5 * 60 * 1000
 const catalogs = new Map<string, { at: number; products: CatalogProduct[] }>()
@@ -34,14 +41,14 @@ const inflight = new Map<string, Promise<CatalogProduct[]>>()
 const variationCache = new Map<string, Variation[]>()
 
 // The whole synced catalogue ([] when nothing is synced yet).
-export function loadCatalog(companyId: string, integrationId?: string | null): Promise<CatalogProduct[]> {
-  const key = `${companyId}:${integrationId || ''}`
+export function loadCatalog(companyId: string, integrationId?: string | null, prefer?: Prefer): Promise<CatalogProduct[]> {
+  const key = `${companyId}:${integrationId || ''}:${prefer || ''}`
   const hit = catalogs.get(key)
   if (hit && Date.now() - hit.at < TTL) return Promise.resolve(hit.products)
   if (inflight.has(key)) return inflight.get(key)!
   const p = (async () => {
     try {
-      const res = await authFetch(`/api/orders/products?${qs(companyId, integrationId)}&catalog=1`)
+      const res = await authFetch(`/api/orders/products?${qs(companyId, integrationId, prefer)}&catalog=1`)
       const d = await res.json().catch(() => ({}))
       const products: CatalogProduct[] = res.ok && Array.isArray(d.products) ? d.products : []
       if (products.length) catalogs.set(key, { at: Date.now(), products })
@@ -53,8 +60,8 @@ export function loadCatalog(companyId: string, integrationId?: string | null): P
 }
 
 // Server search, for before the catalogue is synced.
-export async function searchServer(companyId: string, query: string, integrationId?: string | null): Promise<CatalogProduct[]> {
-  const res = await authFetch(`/api/orders/products?${qs(companyId, integrationId)}&q=${encodeURIComponent(query)}`)
+export async function searchServer(companyId: string, query: string, integrationId?: string | null, prefer?: Prefer): Promise<CatalogProduct[]> {
+  const res = await authFetch(`/api/orders/products?${qs(companyId, integrationId, prefer)}&q=${encodeURIComponent(query)}`)
   const d = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(d?.error || 'Search failed')
   return d.products || []

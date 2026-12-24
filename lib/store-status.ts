@@ -5,8 +5,10 @@
 // order, coupons, DOA claims, shipping, order automation) only make sense with
 // one, so they show only then.
 //
-//   store   WooCommerce or Shopify is connected (active).
-//   orders  there are orders to show: a store, or Prexty (in-store sales).
+//   store     WooCommerce or Shopify is connected (active).
+//   orders    there are orders to show: a store, or Prexty (in-store sales).
+//   products  there are products to pick: a store, or Prexty (its catalogue,
+//             lib/prexty-picker), for product search and product links.
 //
 // Members can read these tables' non-secret columns (id, is_active), so the
 // answer is the same for everyone in the workspace. The last answer is kept in
@@ -18,9 +20,11 @@ import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { readStored, writeStored } from '@/lib/client-cache'
 
-export type StoreStatus = { store: boolean; orders: boolean; known: boolean }
+export type StoreStatus = { store: boolean; orders: boolean; products: boolean; known: boolean }
 
-const ALL: StoreStatus = { store: true, orders: true, known: false }
+const ALL: StoreStatus = { store: true, orders: true, products: true, known: false }
+// An answer kept from before products was asked: a store has them.
+const filled = (s: StoreStatus | null): StoreStatus | null => (s && typeof s.products !== 'boolean' ? { ...s, products: !!s.store } : s)
 const key = (cid: string) => `store-status:${cid}`
 const inflight = new Map<string, Promise<StoreStatus | null>>()
 
@@ -32,7 +36,7 @@ async function load(cid: string): Promise<StoreStatus | null> {
   const [woo, shopify, prexty] = await Promise.all([any('woocommerce_integrations'), any('shopify_integrations'), any('prexty_integrations')])
   if (woo === null && shopify === null) return null
   const store = woo === true || shopify === true
-  return { store, orders: store || prexty === true, known: true }
+  return { store, orders: store || prexty === true, products: store || prexty === true, known: true }
 }
 
 /** Check (again) for this workspace; concurrent callers share one check. */
@@ -49,7 +53,7 @@ export function resolveStoreStatus(cid: string): Promise<StoreStatus | null> {
 
 /** The last known answer for this workspace, without checking. */
 export function peekStoreStatus(cid: string | null | undefined): StoreStatus | null {
-  return cid ? (readStored<StoreStatus>(key(cid)) || null) : null
+  return cid ? filled(readStored<StoreStatus>(key(cid)) || null) : null
 }
 
 /**

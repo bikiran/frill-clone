@@ -80,7 +80,8 @@ export default function CampaignEditorPage() {
   const [loading, setLoading] = useState(true)
   const [companyId, setCompanyId] = useState<string | null>(null)
   const storeStatus = useStoreStatus(companyId)
-  const storeAllows = (k: string) => (storeStatus.store || !NEEDS_STORE.includes(k)) && (storeStatus.orders || !NEEDS_ORDERS.includes(k))
+  // A product link needs products to pick: a store, or Prexty (lib/prexty-picker).
+  const storeAllows = (k: string) => (k === 'product' ? storeStatus.products : (storeStatus.store || !NEEDS_STORE.includes(k))) && (storeStatus.orders || !NEEDS_ORDERS.includes(k))
   const [companyName, setCompanyName] = useState('')
   const [campaign, setCampaign] = useState<any>(null)
   const [outlets, setOutlets] = useState<any[]>([])
@@ -127,7 +128,7 @@ export default function CampaignEditorPage() {
   const [attachment, setAttachment] = useState<any>(null)
   const [attachKind, setAttachKind] = useState('product')
   // No store: the link picker starts on an external link instead of Product.
-  useEffect(() => { if (storeStatus.known && !storeStatus.store && (attachKind === 'product' || attachKind === 'category')) setAttachKind('external') }, [storeStatus.known, storeStatus.store]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (storeStatus.known && ((!storeStatus.products && attachKind === 'product') || (!storeStatus.store && attachKind === 'category'))) setAttachKind('external') }, [storeStatus.known, storeStatus.store, storeStatus.products]) // eslint-disable-line react-hooks/exhaustive-deps
   const [linkUrl, setLinkUrl] = useState('')
   const [linkLabel, setLinkLabel] = useState('')
   const [prodQuery, setProdQuery] = useState('')
@@ -492,7 +493,7 @@ export default function CampaignEditorPage() {
     if (!prodQuery.trim() || !companyId) return
     setProdBusy(true)
     try {
-      const res = await authFetch(`/api/orders/products?companyId=${companyId}&q=${encodeURIComponent(prodQuery)}`)
+      const res = await authFetch(`/api/orders/products?companyId=${companyId}&q=${encodeURIComponent(prodQuery)}&prefer=prexty`)
       const d = await res.json()
       setProdResults(d.products || [])
     } catch { setProdResults([]) }

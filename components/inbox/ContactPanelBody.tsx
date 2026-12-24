@@ -53,7 +53,7 @@ export default function ContactPanelBody() {
     setShowOrderSearch, setShowTimeline, setShowTracking, setStatus, showCardAssign, showCardMore,
     showContactEdit, showEmailComposer, showMsgSearch, showOrderSearch, showToast, teamMembers,
     toggleBlockContact, user, wooCustomer, wooOrders, wooOrdersLoading, prextyImages,
-    orderFocus, setOrderFocus, storeConnected, ordersConnected,
+    orderFocus, setOrderFocus, storeConnected, productsConnected, ordersConnected,
   } = useInbox()
   const router = useRouter()
 
@@ -546,7 +546,7 @@ export default function ContactPanelBody() {
                           },
                         }} />
                       {/* Back-in-stock alerts are for a store's products. */}
-                      {storeConnected && <WaitlistQuickAdd compact companyId={companyId} contact={contact as any} conversationId={selected?.id || null} />}
+                      {productsConnected && <WaitlistQuickAdd compact companyId={companyId} contact={contact as any} conversationId={selected?.id || null} />}
                       {/* Deliveries are for businesses that sell (an online store or
                           Prexty), or a customer who already has one booked; a trades
                           business or a restaurant doesn't get them. */}

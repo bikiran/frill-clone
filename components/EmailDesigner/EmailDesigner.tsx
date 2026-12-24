@@ -930,7 +930,8 @@ function BlockFields({ b, brand, companyId, update, field, wrap }: { b: Block; b
 
 function ProductsFields({ b, companyId, update }: { b: Extract<Block, { type: 'products' }>; companyId: string; update: (p: Partial<Block>) => void }) {
   // Searching needs a store (lib/store-status); adding by hand always works.
-  const { store } = useStoreStatus(companyId)
+  // Products to pick: a store, or Prexty (lib/prexty-picker).
+  const { products: store } = useStoreStatus(companyId)
   const [q, setQ] = useState('')
   const [results, setResults] = useState<any[]>([])
   const [busy, setBusy] = useState(false)
@@ -940,7 +941,7 @@ function ProductsFields({ b, companyId, update }: { b: Extract<Block, { type: 'p
     if (!q.trim()) return
     setBusy(true); setNote('')
     try {
-      const r = await authFetch(`/api/orders/products?companyId=${encodeURIComponent(companyId)}&q=${encodeURIComponent(q.trim())}`)
+      const r = await authFetch(`/api/orders/products?companyId=${encodeURIComponent(companyId)}&q=${encodeURIComponent(q.trim())}&prefer=prexty`)
       const d = await r.json().catch(() => ({}))
       setResults((d.products || []).slice(0, 12))
       if (!(d.products || []).length) setNote('No products found. Connect your WooCommerce or Shopify store, or add a product by hand below.')
