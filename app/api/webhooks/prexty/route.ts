@@ -248,6 +248,10 @@ export async function POST(req: NextRequest) {
       payments: pays.map((p: any) => ({ method: String(pick(p, 'method', 'name', 'payment_type', 'type') || '').slice(0, 40), amount: num(pick(p, 'amount', 'total')) }))
         .filter((p: any) => p.method),
       customer_name: custName,
+      // An open lay-by (Prexty audit §527): paid so far and the balance, for the receipt page and the text.
+      ...(body?.lay_by && typeof body.lay_by === 'object'
+        ? { lay_by: { paid: num(pick(body.lay_by, 'paid')), balance_due: num(pick(body.lay_by, 'balance_due', 'balance')) } }
+        : {}),
     }
 
     // Text receipt: the mobile the customer gave at the counter.
@@ -506,7 +510,7 @@ export async function POST(req: NextRequest) {
       // The receipt belongs to this customer (their account can show it too).
       if (contact?.id) { try { await db.from('prexty_receipts').update({ contact_id: contact.id }).eq('id', receiptId).eq('company_id', companyId) } catch {} }
       // A double tap sends it once; tapping again a couple of minutes later resends.
-      const fresh = await claimEvent(db, companyId, 0, `receipt_text:${receiptId}:${phoneKey(textE164)}:${Math.floor(Date.now() / 120_000)}`)
+      const fresh = await claimEvent(db, companyId, 0, `receipt_text:${receiptId}:${saleWord(status)}:${phoneKey(textE164)}:${Math.floor(Date.now() / 120_000)}`)
       if (!fresh) return NextResponse.json({ ok: true, sent: true, deduped: true, receipt: orderNo, conversationId: conv.id })
       const { data: company } = await db.from('companies').select('*').eq('id', companyId).maybeSingle()
       const t = await textReceipt(db, { company, key: `pos:${receiptId}`, to: textE164, name: custName || contact?.name || null, conversationId: conv.id, origin: new URL(req.url).origin })

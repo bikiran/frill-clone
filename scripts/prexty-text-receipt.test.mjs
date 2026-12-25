@@ -203,6 +203,28 @@ console.log('Text receipt')
   ok(tables.prexty_receipts.length === 1 && tables.contacts.length === 1 && tables.conversations.length === 1, 'one sale, one customer, one conversation')
 }
 
+console.log('An open lay-by')
+{
+  fresh()
+  const r = await post(sale({ id: 90211, invoice_no: 'L1', status: 'lay_by', payments: [{ method: 'Card', amount: 20 }], lay_by: { paid: 20, balance_due: 39.9 } }))
+  ok(r.status === 200 && r.sent === true, 'sent', r)
+  ok(/^Hi Sam, here's your lay-by receipt L1 from Pet Supply Test \(\$20\.00 paid, \$39\.90 to go\): https?:\/\/\S+$/.test(sends[0]?.text || ''), 'the text says what is paid and what is left', sends[0]?.text)
+  const rec = tables.prexty_receipts[0]
+  ok(rec?.status === 'lay_by' && rec.detail?.lay_by?.paid === 20 && rec.detail?.lay_by?.balance_due === 39.9, 'kept as a lay-by with its figures', rec)
+  const board = (tables.orders || []).find(o => o.pos_sale_id === 'L1')
+  ok(!board || (board.status === 'on_hold' && board.payment_status === 'pending'), 'on the Orders board as on hold, not paid', board)
+  const token = receiptToken(CO, `pos:${rec.id}`)
+  const R = (await (await viewReceipt(new NextRequest(`https://petsupplytest.colvy.com/api/receipt?t=${encodeURIComponent(token)}`))).json()).receipt
+  ok(R?.status === 'layby' && R.statusLabel === 'Lay-by' && R.totalCents === 5990 && R.paidCents === 2000 && R.balanceCents === 3990, 'the receipt shows Lay-by, $20.00 paid, $39.90 due', R)
+
+  // Paid off and texted again: the same sale, now a plain paid receipt.
+  const done = await post(sale({ id: 90211, invoice_no: 'L1', status: 'completed', payments: [{ method: 'Card', amount: 59.9 }], lay_by: null }))
+  ok(done.sent === true && tables.prexty_receipts.length === 1 && tables.prexty_receipts[0].status === 'completed', 'paid off: the same receipt, now completed', tables.prexty_receipts)
+  const R2 = (await (await viewReceipt(new NextRequest(`https://petsupplytest.colvy.com/api/receipt?t=${encodeURIComponent(token)}`))).json()).receipt
+  ok(R2?.status === 'paid' && R2.balanceCents == null, 'and it reads Paid, with no balance', R2)
+  ok(/here's your tax invoice L1/.test(sends[sends.length - 1]?.text || ''), 'texted as a normal receipt', sends[sends.length - 1]?.text)
+}
+
 console.log('Answered plainly')
 {
   fresh()

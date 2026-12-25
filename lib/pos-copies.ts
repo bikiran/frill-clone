@@ -406,6 +406,8 @@ export type PrextyReceiptDetail = {
   adjustments?: { label: string; amount: number }[]
   payments?: { method: string; amount: number | null }[]
   customer_name?: string | null
+  /** An open lay-by: what has gone towards it so far and what is still owed. */
+  lay_by?: { paid: number | null; balance_due: number | null } | null
 }
 
 /**

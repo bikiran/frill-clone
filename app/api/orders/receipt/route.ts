@@ -140,7 +140,9 @@ export async function POST(req: NextRequest) {
       const accountUrl = canSignIn ? await accountLink(db, company, {}) : null
       const html = receiptEmailHtml({
         business, logoUrl: company.logo_url || null, accent: company.accent_color || null, hideBadge: await hidesPoweredBy(db, companyId, company).catch(() => false),
-        first: name || null, title: r.title, number: r.number, total: summary.total, gst: summary.gst, date: day(r.date), where: r.where, status: r.status, statusLabel: r.statusLabel, url, accountUrl,
+        first: name || null, title: r.title, number: r.number, total: summary.total, gst: summary.gst, date: day(r.date), where: r.where,
+        // A lay-by reads like an unpaid one in the email: an amber "Lay-by" pill.
+        status: r.status === 'layby' ? 'unpaid' : r.status, statusLabel: r.statusLabel, url, accountUrl,
       })
       const text = `Hi ${name || 'there'}, here's your ${word} ${r.number} from ${business} (${summary.total}). View, print or save it as a PDF:\n${url}${accountUrl ? `\n\nYour account: ${accountUrl}` : ''}`
       ok = await sendCustomerEmail(db, company, { to, subject: `Your ${word} ${r.number} from ${business}`, text, html }).catch(() => false)
