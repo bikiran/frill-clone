@@ -17,6 +17,7 @@ import { logEnquiryReopened } from '@/lib/conversation-timeline'
 import { prextyCustomerMessages } from '@/lib/prexty-messages'
 import { prextyMemberCode } from '@/lib/prexty-member'
 import { prextyQuoteText } from '@/lib/prexty-quote'
+import { prextyLoyaltyText } from '@/lib/prexty-loyalty'
 import { prextyLineExtras } from '@/lib/prexty-lines'
 
 export const dynamic = 'force-dynamic'
@@ -39,6 +40,9 @@ const admin = () => createClient(
 //
 // Text quote (event "quote.text", lib/prexty-quote): the customer is texted
 // Prexty's signed link to an open quote. Not kept as a receipt or a sale.
+//
+// Loyalty texts (event "loyalty.text", lib/prexty-loyalty): birthday bonus and
+// points expiring soon, worded by Prexty from the business's template.
 //
 // Text receipt (event "receipt.text"): the register's Text receipt button sends
 // the sale with { text_receipt: { to: <mobile> } }. The sale is kept as usual,
@@ -188,6 +192,15 @@ export async function POST(req: NextRequest) {
       const to = phoneKey(String(body?.text_quote?.to || ''))
       await logWebhookEvent({ source: 'prexty', eventType: evt, companyId, payload: { quote: body?.quote_no ?? body?.id ?? null, to: to ? `…${to.slice(-3)}` : null } })
       return NextResponse.json(await prextyQuoteText(db, companyId, body, { origin: new URL(req.url).origin }))
+    }
+
+    // Prexty's loyalty texts: the birthday bonus and points about to expire
+    // (lib/prexty-loyalty). Prexty writes the wording; Colvy only sends it. Only
+    // the kind and the last digits of the mobile are logged.
+    if (evt === 'loyalty.text') {
+      const to = phoneKey(String(body?.text_loyalty?.to || ''))
+      await logWebhookEvent({ source: 'prexty', eventType: evt, companyId, payload: { kind: body?.kind ?? null, to: to ? `…${to.slice(-3)}` : null } })
+      return NextResponse.json(await prextyLoyaltyText(db, companyId, body, { origin: new URL(req.url).origin }))
     }
 
     // Customer created/updated in Prexty → upsert a Colvy contact (no order).
