@@ -28,7 +28,8 @@ const str = (v: any, n = 200) => (v == null ? '' : String(v)).trim().slice(0, n)
 const num = (v: any): number | null => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 100) / 100)
 const httpUrl = (v: any): string | null => { const s = str(v, 600); return /^https?:\/\//i.test(s) ? s : null }
 
-export const SALE_WORDS = ['completed', 'processing', 'refunded', 'cancelled'] as const
+// 'lay_by': an open lay-by Prexty's Text receipt button sent, still being paid off.
+export const SALE_WORDS = ['completed', 'processing', 'refunded', 'cancelled', 'lay_by'] as const
 export type SaleWord = typeof SALE_WORDS[number]
 
 /** A register sale's status in Prexty's words; anything else reads as completed. */
@@ -42,6 +43,8 @@ export function saleBoard(word: SaleWord): { status: string; payment_status: str
   if (word === 'refunded') return { status: 'refunded', payment_status: 'refunded', fulfilment_status: 'fulfilled' }
   if (word === 'cancelled') return { status: 'cancelled', payment_status: 'paid', fulfilment_status: 'unfulfilled' }
   if (word === 'processing') return { status: 'awaiting_shipment', payment_status: 'paid', fulfilment_status: 'unfulfilled' }
+  // A lay-by: put aside and part paid. It moves to done when Prexty sends it again as completed.
+  if (word === 'lay_by') return { status: 'on_hold', payment_status: 'pending', fulfilment_status: 'unfulfilled' }
   return { status: 'shipped', payment_status: 'paid', fulfilment_status: 'fulfilled' }
 }
 
