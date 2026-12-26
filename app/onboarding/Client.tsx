@@ -162,7 +162,9 @@ export default function OnboardingPage() {
         try {
           const { data: rows } = await (supabase as any).from('team_members').select('role, status, company_id').eq('user_id', u.id).limit(20)
           const live = (rows || []).filter((r: any) => String(r.status || '').toLowerCase() !== 'removed')
-          if (live.some((r: any) => String(r.role || '').toLowerCase() !== 'viewer')) { window.location.href = '/admin'; return }
+          // Not when the admin just sent them here (it found no workspace for them).
+          const fromAdmin = new URLSearchParams(window.location.search).get('from') === 'admin'
+          if (!fromAdmin && live.some((r: any) => ['owner', 'admin', 'editor'].includes(String(r.role || '').toLowerCase()))) { window.location.href = '/admin'; return }
           if (live[0]?.company_id) {
             const { data: board } = await (supabase as any).from('companies').select('slug').eq('id', live[0].company_id).maybeSingle()
             if (board?.slug) { await openInWorkspace(board.slug, '/'); return }

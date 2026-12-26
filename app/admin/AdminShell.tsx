@@ -848,8 +848,10 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
       // No workspace yet: creating one is the way in (onboarding offers it to
       // an account that isn't part of any business).
       if (window.location.pathname.startsWith('/admin/new-workspace')) { setCompany(null); setAuthed(true); return }
-      // Not an admin of anything — deny
-      if (isBackendDown()) throw new Error(BACKEND_DOWN); clearAdminGate(); router.push('/')
+      // Not an admin of anything: onboarding says so and finds them a way in
+      // (their board, if they joined one; else creating a workspace), rather
+      // than bouncing them to the home page. from=admin: it won't send them back.
+      if (isBackendDown()) throw new Error(BACKEND_DOWN); clearAdminGate(); window.location.href = '/onboarding?from=admin'
     }).catch(() => setAuthError(true))
     } // end initAuth
     initAuth().catch(() => setAuthError(true))
