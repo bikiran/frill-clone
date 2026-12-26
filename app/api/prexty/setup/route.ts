@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js'
 import { PrextyService } from '@/lib/prexty-service'
 import { publicUrlProblem } from '@/lib/site-crawl'
 import { planLock } from '@/lib/plan-gate'
+import { createTextingLink, publicRow } from '@/lib/prexty-texting-link'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,20 +20,30 @@ const DEFAULT_BASE = 'https://prexty.com'
 
 /**
  * POST /api/prexty/setup
- * Body: { companyId, apiKey?, baseUrl?, isUpdate? }
+ * Body: { companyId, apiKey?, baseUrl?, isUpdate? } or { companyId, textingOnly: true }
  * Tests the key against Prexty's /api/v1/customers, then upserts the (single)
  * per-company connection. On an update with no new key, the stored key is reused.
  */
 export async function POST(req: NextRequest) {
   try {
-    const { companyId, apiKey, baseUrl, isUpdate } = await req.json()
+    const { companyId, apiKey, baseUrl, isUpdate, textingOnly } = await req.json()
     if (!companyId) return NextResponse.json({ error: 'Missing companyId' }, { status: 400 })
 
     const db = admin()
     // Workspace members only.
     if (!(await requireCompanyAccess(req, db, companyId)).ok) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
-    // Store orders are on the Inbox plans (lib/plan-gate).
-    if (!isUpdate) { const locked = await planLock(db, companyId, 'ecommerceSync'); if (locked) return locked }
+
+    // Texting only (lib/prexty-texting-link): a webhook link with no Prexty business behind it,
+    // for Prexty's own support workspace. No key, no store data, so no store plan needed.
+    if (textingOnly) {
+      const r = await createTextingLink(db, companyId)
+      if (r.error) return NextResponse.json({ error: r.error }, { status: 500 })
+      return NextResponse.json({ success: true, data: r.data, created: r.created })
+    }
+    // Store orders are on the Inbox plans (lib/plan-gate). A texting-only link is not a store
+    // connection, so adding the first key to one is a first connect too.
+    const { data: had } = await db.from('prexty_integrations').select('api_key').eq('company_id', companyId).maybeSingle()
+    if (!isUpdate || !String(had?.api_key || '').trim()) { const locked = await planLock(db, companyId, 'ecommerceSync'); if (locked) return locked }
     const normalizedBase = (baseUrl || DEFAULT_BASE).replace(/\/+$/, '')
     // Our servers call this address with the key: a public https one only.
     const urlProblem = /^https:\/\//i.test(normalizedBase) ? await publicUrlProblem(normalizedBase) : 'The address must start with https://.'
@@ -72,14 +83,14 @@ export async function POST(req: NextRequest) {
         is_active: true,
         updated_at: new Date().toISOString(),
       }, { onConflict: 'company_id' })
-      .select('id, company_id, base_url, store_name, is_active, webhook_token, last_synced_at, created_at, updated_at')
+      .select('id, company_id, base_url, store_name, is_active, webhook_token, last_synced_at, created_at, updated_at, api_key')
       .single()
 
     if (error) {
       console.error('[Prexty setup] save failed:', error)
       return NextResponse.json({ error: 'Failed to save the Prexty connection' }, { status: 500 })
     }
-    return NextResponse.json({ success: true, data })
+    return NextResponse.json({ success: true, data: publicRow(data) })
   } catch (e: any) {
     console.error('[Prexty setup] error:', e)
     return NextResponse.json({ error: e?.message || 'Setup failed' }, { status: 500 })
@@ -98,9 +109,10 @@ export async function GET(req: NextRequest) {
     // Workspace members only.
     if (!(await requireCompanyAccess(req, db, companyId)).ok) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
     const { data } = await db.from('prexty_integrations')
-      .select('id, company_id, base_url, store_name, is_active, webhook_token, last_synced_at, created_at, updated_at')
+      .select('id, company_id, base_url, store_name, is_active, webhook_token, last_synced_at, created_at, updated_at, api_key')
       .eq('company_id', companyId).maybeSingle()
-    return NextResponse.json({ data: data || null })
+    // Never the key itself; texting_only says whether there is one.
+    return NextResponse.json({ data: publicRow(data) })
   } catch (e: any) {
     return NextResponse.json({ data: null })
   }

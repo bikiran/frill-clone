@@ -363,8 +363,9 @@ export async function rematchRecent(db: any, companyId: string, rows: any[], max
 /** Is Prexty connected for this business? */
 export async function prextyActive(db: any, companyId: string): Promise<boolean> {
   try {
-    const { data } = await db.from('prexty_integrations').select('is_active').eq('company_id', companyId).maybeSingle()
-    return !!data && data.is_active !== false
+    const { data } = await db.from('prexty_integrations').select('is_active, api_key').eq('company_id', companyId).maybeSingle()
+    // A texting-only link (no key, lib/prexty-texting-link) is not a store.
+    return !!data && data.is_active !== false && !!String(data.api_key || '').trim()
   } catch { return false }
 }
 

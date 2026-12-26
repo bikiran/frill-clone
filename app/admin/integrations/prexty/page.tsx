@@ -23,6 +23,7 @@ export default function PrextyIntegration() {
 
   const [integration, setIntegration] = useState<any>(null)
   const [copied, setCopied] = useState(false)
+  const [linkBusy, setLinkBusy] = useState(false)
   const [testTarget, setTestTarget] = useState('')
   const [testBusy, setTestBusy] = useState(false)
   const [testMsg, setTestMsg] = useState('')
@@ -59,7 +60,7 @@ export default function PrextyIntegration() {
       setShopDraft(Object.fromEntries((d.outlets || []).map((o: any) => [o.key, o.locationId || ''])))
     } catch {}
   }
-  useEffect(() => { if (companyId && integration) loadShops(companyId) }, [companyId, integration?.id])
+  useEffect(() => { if (companyId && integration && !integration.texting_only) loadShops(companyId) }, [companyId, integration?.id, integration?.texting_only])
   const shopsChanged = shopOutlets.some(o => (shopDraft[o.key] || '') !== (o.locationId || '') || (!o.pinned && shopDraft[o.key] !== undefined && o.locationId === null && shopDraft[o.key] !== ''))
   const saveShops = async () => {
     setShopBusy(true); setShopMsg(null)
@@ -79,6 +80,9 @@ export default function PrextyIntegration() {
   const webhookUrl = integration?.webhook_token && typeof window !== 'undefined'
     ? `${window.location.origin}/api/webhooks/prexty?t=${integration.webhook_token}`
     : ''
+  // Texting only (no Prexty API key): Prexty's own support workspace, which texts sign-up codes.
+  // Nothing calls Prexty, so the store cards (shops, waitlists, test order) stay hidden.
+  const textingOnly = !!integration?.texting_only
 
   const { companyId: shellCompanyId, ready: shellReady, setActive } = useIntegrations()
   useEffect(() => {
@@ -126,6 +130,27 @@ export default function PrextyIntegration() {
       setError(e.message || 'Failed to connect')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const createTextingLink = async () => {
+    setError(''); setSuccess('')
+    if (!companyId) { setError('Could not resolve your company.'); return }
+    setLinkBusy(true)
+    try {
+      const res = await authFetch('/api/prexty/setup', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ companyId, textingOnly: true }),
+      })
+      const d = await res.json()
+      if (!res.ok) throw new Error(d.error || 'Could not create the texting link')
+      setIntegration(d.data)
+      setActive('prexty', true)
+      setSuccess(d.created ? 'Texting link created. Copy it into Prexty admin.' : 'This workspace already has a link. It works for texting too.')
+    } catch (e: any) {
+      setError(e.message || 'Could not create the texting link')
+    } finally {
+      setLinkBusy(false)
     }
   }
 
@@ -204,7 +229,9 @@ export default function PrextyIntegration() {
             {integration && (
               <div className="flex items-center gap-2 mb-4 p-3 rounded-xl text-sm" style={{ background: 'var(--canvas, #f8f8fa)', color: 'var(--slate)' }}>
                 <span style={{ color: '#16a34a' }}><Icon name="check" size={15} /></span>
-                <span>Connected to <strong style={{ color: 'var(--ink)' }}>{integration.store_name || integration.base_url}</strong>. Paste a new key to replace it.</span>
+                <span>{textingOnly
+                  ? <>Texting only. No Prexty business is linked. Paste a business key here only if this workspace should also get that store&rsquo;s orders and customers.</>
+                  : <>Connected to <strong style={{ color: 'var(--ink)' }}>{integration.store_name || integration.base_url}</strong>. Paste a new key to replace it.</>}</span>
               </div>
             )}
             <label className="block text-sm font-medium mb-1.5" style={{ color: 'var(--ink)' }}>API key</label>
@@ -227,13 +254,25 @@ export default function PrextyIntegration() {
             )}
             <div className="flex gap-2 mt-5 pt-5 border-t flex-wrap" style={{ borderColor: 'var(--border)' }}>
               <button onClick={save} disabled={saving} {...btn('primary', 'md', 'flex-1')}>
-                {saving ? 'Testing…' : integration ? 'Test & save' : 'Connect Prexty'}
+                {saving ? 'Testing…' : integration && !textingOnly ? 'Test & save' : 'Connect Prexty'}
               </button>
               {integration && (
                 <button onClick={disconnect} disabled={saving} {...btn('danger')}><Icon name="unlink" size={14} /> Disconnect</button>
               )}
             </div>
           </Card>
+
+          {!integration && (
+            <Card icon="chat" title="Texting only (Prexty admin)"
+              sub={<>For Prexty&rsquo;s own support workspace. Prexty texts new businesses their sign-up code from this workspace&rsquo;s number. No business key is needed and no store data is linked.</>}>
+              <button type="button" onClick={createTextingLink} disabled={linkBusy} {...btn('primary')}>
+                <Icon name="plus" size={14} /> {linkBusy ? 'Creating…' : 'Create texting link'}
+              </button>
+              <p className="text-xs mt-2.5" style={{ color: 'var(--slate)', margin: '10px 0 0' }}>
+                Then paste the link in Prexty admin under Integrated apps, then Colvy, then <strong style={{ color: 'var(--ink)' }}>Texting link</strong>.
+              </p>
+            </Card>
+          )}
 
           <Card icon="info" title="How it works">
             <ul className="space-y-2.5 text-sm" style={{ color: 'var(--slate)', margin: 0, padding: 0, listStyle: 'none' }}>
@@ -255,8 +294,10 @@ export default function PrextyIntegration() {
 
         <div className="space-y-5">
         {integration && webhookUrl ? (
-          <Card icon="webhook" title="Order webhook URL"
-            sub={<>Give this to Prexty (or your developer). Prexty should <strong style={{ color: 'var(--ink)' }}>POST</strong> each <code>order.*</code> and <code>customer.*</code> event here, and Colvy matches them by email or phone, just like WooCommerce.</>}>
+          <Card icon="webhook" title={textingOnly ? 'Texting link' : 'Order webhook URL'}
+            sub={textingOnly
+              ? <>Paste this in Prexty admin under Integrated apps, then Colvy, then <strong style={{ color: 'var(--ink)' }}>Texting link</strong>. Prexty then texts sign-up codes from this workspace&rsquo;s number.</>
+              : <>Give this to Prexty (or your developer). Prexty should <strong style={{ color: 'var(--ink)' }}>POST</strong> each <code>order.*</code> and <code>customer.*</code> event here, and Colvy matches them by email or phone, just like WooCommerce.</>}>
             <div className="flex gap-2">
               <input readOnly value={webhookUrl} onFocus={e => e.currentTarget.select()} className={inputCls + ' flex-1 font-mono'} style={{ ...inputStyle, fontSize: 12.5, background: 'var(--canvas, #f8f8fa)' }} />
               <button type="button" onClick={() => { navigator.clipboard?.writeText(webhookUrl).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }) }} {...btn('secondary')}>
@@ -265,10 +306,10 @@ export default function PrextyIntegration() {
             </div>
             <p className="flex items-start gap-1.5 text-xs mt-2" style={{ color: 'var(--slate)' }}>
               <span className="mt-px"><Icon name="lock" size={12} /></span>
-              <span>This address contains a secret token, so treat it like a password. Prexty can also send the <code>X-Prexty</code> key on each call instead.</span>
+              <span>This address contains a secret token, so treat it like a password.{textingOnly ? '' : <> Prexty can also send the <code>X-Prexty</code> key on each call instead.</>}</span>
             </p>
 
-            <div className="mt-5 pt-5 border-t" style={{ borderColor: 'var(--border)' }}>
+            {!textingOnly && <div className="mt-5 pt-5 border-t" style={{ borderColor: 'var(--border)' }}>
               <label className="block text-sm font-semibold mb-1" style={{ color: 'var(--ink)' }}>Send a test order</label>
               <p className="text-xs mb-2.5" style={{ color: 'var(--slate)' }}>Posts a sample order to the webhook so you can watch it arrive. Enter a real customer&rsquo;s email or phone to add it to their chat, or leave it blank for a test conversation.</p>
               <div className="flex gap-2 flex-wrap sm:flex-nowrap">
@@ -278,15 +319,15 @@ export default function PrextyIntegration() {
                 </button>
               </div>
               {testMsg && <p className="text-xs mt-2" style={{ color: testOk ? '#15803d' : '#b42318' }}>{testMsg}</p>}
-            </div>
+            </div>}
           </Card>
         ) : (
           <Card icon="webhook" title="Order webhook URL">
-            <p className="text-sm" style={{ color: 'var(--slate)', margin: 0 }}>Connect Prexty first. Then this shows the address to give Prexty so new orders land in the inbox automatically.</p>
+            <p className="text-sm" style={{ color: 'var(--slate)', margin: 0 }}>Connect Prexty first, or create a texting link. Then this shows the address to give Prexty.</p>
           </Card>
         )}
 
-        {integration && (
+        {integration && !textingOnly && (
           <Card icon="store" title="Shops"
             sub={<>Choose which Colvy location each Prexty outlet belongs to. In-store sales then show under that shop in the inbox, and the chat names the shop and receipt number.</>}>
             {shopLocations.length < 2 && (
@@ -329,7 +370,7 @@ export default function PrextyIntegration() {
           </Card>
         )}
 
-        {integration && (
+        {integration && !textingOnly && (
           <Card icon="bell" title="Waitlists"
             sub={<>Colvy now finds products, stock and pictures in Prexty. Customers who joined a waitlist for a product of your old store (WooCommerce) are linked to that product in Prexty here, so they get their text automatically when Prexty restocks it.</>}>
             <div className="flex items-center gap-3 flex-wrap">
