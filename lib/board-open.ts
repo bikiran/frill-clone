@@ -23,17 +23,24 @@ export async function openInWorkspace(slug: string | undefined, path: string) {
   window.location.href = boardUrl(slug, path)
 }
 
+export type Board = { slug: string; name: string | null }
+
 /**
  * After signing up on a business's board (lib/board-join): become one of its
- * members and open the board. False when there's no board to join or it
- * couldn't be done, so the caller carries on as before.
+ * members. The board, or null when there's none to join or it couldn't be done.
  */
-export async function joinAndOpenBoard(): Promise<boolean> {
+export async function joinNotedBoard(): Promise<Board | null> {
   try {
     const res = await authFetch('/api/auth/join-board', { method: 'POST' })
     const d = await res.json().catch(() => ({}))
-    if (!res.ok || !d?.slug) return false
-    await openInWorkspace(String(d.slug), '/')
-    return true
-  } catch { return false }
+    return res.ok && d?.slug ? { slug: String(d.slug), name: d.name || null } : null
+  } catch { return null }
+}
+
+/** Join it and open it. False when it couldn't be, so the caller carries on as before. */
+export async function joinAndOpenBoard(): Promise<boolean> {
+  const board = await joinNotedBoard()
+  if (!board) return false
+  await openInWorkspace(board.slug, '/')
+  return true
 }

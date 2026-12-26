@@ -5,7 +5,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
 import { getCompanyByOwner, getCompanyBySlug, type Company } from '@/lib/board'
 import { RESERVED_SUBDOMAINS } from '@/lib/redirect'
-import { openInWorkspace, joinAndOpenBoard } from '@/lib/board-open'
+import { openInWorkspace, joinNotedBoard, type Board } from '@/lib/board-open'
 import { pendingBoardId } from '@/lib/board-join'
 import { track } from '@/lib/analytics'
 import { readPick, clearPick, pickQuery, formatPick, type PickedNumber } from '@/lib/picked-number'
@@ -67,6 +67,8 @@ export default function OnboardingPage() {
   const [company, setCompany] = useState<Ws | null>(null)
   const [user, setUser] = useState<{ id: string; email?: string; user_metadata?: Record<string, unknown> } | null>(null)
   const [loaded, setLoaded] = useState(false)
+  // No workspace, but a member of this business's board.
+  const [board, setBoard] = useState<Board | null>(null)
   const [status, setStatus] = useState<SetupStatus | null>(null)
   // The status couldn't be loaded: nothing shows as connected, and they're told why.
   const [statusFailed, setStatusFailed] = useState(false)
@@ -128,9 +130,11 @@ export default function OnboardingPage() {
       // A workspace created seconds ago can briefly be unreadable (row
       // replication / RLS catch-up). Retry a few times instead of giving up on
       // the first null.
-      for (let i = 0; i < 5 && !co; i++) {
+      // (Not when the admin sent them: it has just looked.)
+      const fromAdmin = new URLSearchParams(window.location.search).get('from') === 'admin'
+      for (let i = 0; i < (fromAdmin ? 1 : 5) && !co; i++) {
         co = await getCompanyByOwner(u.id)
-        if (!co) await new Promise(r => setTimeout(r, 800))
+        if (!co && !fromAdmin) await new Promise(r => setTimeout(r, 800))
       }
 
       // Recovery: the workspace row may have never been created — signup can
@@ -154,22 +158,24 @@ export default function OnboardingPage() {
         } catch {}
       }
 
-      // Still none. Signed up on a business's board: that board is theirs to
-      // open, not a workspace to set up (lib/board-join). In a business's team
-      // (an invited teammate): its admin. A board member: the board.
+      // Still none. A business's teammate (invited) belongs in its admin; someone
+      // who signed up on a business's board belongs on that board (lib/board-join).
+      // Sent here by the admin, though, they asked for a dashboard: stay, and
+      // offer a workspace of their own beside the board. (That also keeps the
+      // admin and this page from sending anyone back and forth.)
       if (!co && !slug) {
-        if (pendingBoardId(u) && await joinAndOpenBoard()) return
+        let theirs: Board | null = pendingBoardId(u) ? await joinNotedBoard() : null
         try {
           const { data: rows } = await (supabase as any).from('team_members').select('role, status, company_id').eq('user_id', u.id).limit(20)
           const live = (rows || []).filter((r: any) => String(r.status || '').toLowerCase() !== 'removed')
-          // Not when the admin just sent them here (it found no workspace for them).
-          const fromAdmin = new URLSearchParams(window.location.search).get('from') === 'admin'
           if (!fromAdmin && live.some((r: any) => ['owner', 'admin', 'editor'].includes(String(r.role || '').toLowerCase()))) { window.location.href = '/admin'; return }
-          if (live[0]?.company_id) {
-            const { data: board } = await (supabase as any).from('companies').select('slug').eq('id', live[0].company_id).maybeSingle()
-            if (board?.slug) { await openInWorkspace(board.slug, '/'); return }
+          if (!theirs && live[0]?.company_id) {
+            const { data: b } = await (supabase as any).from('companies').select('slug, name').eq('id', live[0].company_id).maybeSingle()
+            if (b?.slug) theirs = { slug: b.slug, name: b.name || null }
           }
         } catch {}
+        if (theirs && !fromAdmin) { await openInWorkspace(theirs.slug, '/'); return }
+        setBoard(theirs)
       }
 
       // Funnel: a workspace reached the post-signup screen. Once per workspace
@@ -291,9 +297,8 @@ export default function OnboardingPage() {
   )
 
   // Loaded, and this account has no workspace: not one it owns, none to
-  // recover, not a business's teammate or board member (they've been sent
-  // there). A way forward: create one (or try again, should it have been a
-  // blip reading it).
+  // recover. The way forward is creating one; beside it, the board they're a
+  // member of, or another try, should it have been a blip reading it.
   if (!company) return (
     <div className="min-h-screen flex items-center justify-center px-6" style={{ background: 'var(--canvas)' }}>
       <div className="max-w-md w-full text-center">
@@ -302,16 +307,18 @@ export default function OnboardingPage() {
         </div>
         <h1 className="text-2xl font-black mb-2" style={{ color: 'var(--ink)' }}>No workspace on this account yet</h1>
         <p className="text-base mb-6" style={{ color: 'var(--slate)' }}>
-          {user?.email ? <><b style={{ color: 'var(--ink)' }}>{user.email}</b> isn&rsquo;t</> : <>This account isn&rsquo;t</>} part of a business on Colvy. Create a workspace for your business, or if a business invited you, open the link in their invite.
+          {board
+            ? <><b style={{ color: 'var(--ink)' }}>{user?.email || 'This account'}</b> is signed up to {board.name || 'a business'}&rsquo;s board, but doesn&rsquo;t have a workspace of its own. Create one to run your business on Colvy.</>
+            : <><b style={{ color: 'var(--ink)' }}>{user?.email || 'This account'}</b> isn&rsquo;t part of a business on Colvy. Create a workspace for your business, or if a business invited you, open the link in their invite.</>}
         </p>
         <div className="flex items-center justify-center gap-3 flex-wrap">
           <a href="/admin/new-workspace"
             className="px-6 py-2.5 rounded-xl font-semibold text-white cursor-pointer" style={{ background: 'var(--coral)' }}>
             Create a workspace
           </a>
-          <button onClick={() => window.location.reload()}
+          <button onClick={() => { if (board) openInWorkspace(board.slug, '/'); else window.location.reload() }}
             className="px-6 py-2.5 rounded-xl border font-medium cursor-pointer" style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}>
-            Try again
+            {board ? `Open ${board.name || 'the'}${board.name ? '’s' : ''} board` : 'Try again'}
           </button>
         </div>
       </div>

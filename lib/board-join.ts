@@ -23,11 +23,11 @@ export function pendingBoardId(user: { user_metadata?: Record<string, any> } | n
  * Null when there's no such board. Never changes an existing membership: a
  * teammate who signs up on their own board stays what they are.
  */
-export async function joinBoard(db: any, user: { id: string; email?: string | null }, companyId: string): Promise<{ companyId: string; slug: string } | null> {
+export async function joinBoard(db: any, user: { id: string; email?: string | null }, companyId: string): Promise<{ companyId: string; slug: string; name: string | null } | null> {
   if (!user?.id || !UUID.test(String(companyId || ''))) return null
-  const { data: company } = await db.from('companies').select('id, slug, owner_id').eq('id', companyId).maybeSingle()
+  const { data: company } = await db.from('companies').select('id, slug, name, owner_id').eq('id', companyId).maybeSingle()
   if (!company?.slug) return null
-  if (company.owner_id === user.id) return { companyId: company.id, slug: company.slug }
+  if (company.owner_id === user.id) return { companyId: company.id, slug: company.slug, name: company.name || null }
   // This business only: being in some other business's team doesn't count.
   const { data: byUser } = await db.from('team_members').select('id').eq('company_id', company.id).eq('user_id', user.id).limit(1)
   let have = !!byUser?.length
@@ -42,5 +42,5 @@ export async function joinBoard(db: any, user: { id: string; email?: string | nu
     // Added meanwhile (the confirm page and a second tab, say): still a member.
     if (error && !/duplicate|unique/i.test(String(error.message || ''))) throw new Error(error.message)
   }
-  return { companyId: company.id, slug: company.slug }
+  return { companyId: company.id, slug: company.slug, name: company.name || null }
 }
