@@ -2,6 +2,7 @@ import { provisionSubdomain } from '@/lib/provision-domain'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { captureServer } from '@/lib/analytics-server'
+import { joinBoard, pendingBoardId } from '@/lib/board-join'
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
@@ -113,39 +114,28 @@ export async function GET(req: NextRequest) {
       return NextResponse.redirect(`${origin}/onboarding`)
     }
 
-    // Company subdomain signup/signin — join company as viewer, redirect to board
-    if ((companyId || subdomainSlug) && data.user) {
+    // Company subdomain signup/signin — join company as viewer, redirect to board.
+    // The board: the link's company_id, else the one signup noted on the account,
+    // else the subdomain this was opened on (lib/board-join).
+    // (The noted one only for an account with no workspace of its own, so a
+    // business owner who once joined someone's board still signs in to theirs.)
+    const noted = !companyId && !subdomainSlug ? pendingBoardId(data.user) : null
+    if ((companyId || noted || subdomainSlug) && data.user) {
       const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
       const adminClient = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, serviceKey, {
         auth: { autoRefreshToken: false, persistSession: false }
       })
-
-      // Resolve the company either by id (email signup param) or by slug (subdomain host)
-      let company: any = null
-      if (companyId) {
-        const res = await (adminClient as any).from('companies').select('id, slug').eq('id', companyId).single()
-        company = res.data
-      } else if (subdomainSlug) {
-        const res = await (adminClient as any).from('companies').select('id, slug').eq('slug', subdomainSlug).single()
-        company = res.data
+      let id = companyId
+      if (!id && noted) {
+        const { data: owns } = await (adminClient as any).from('companies').select('id').eq('owner_id', data.user.id).limit(1)
+        if (!owns?.length) id = noted
       }
-
-      if (company) {
-        // Add user to the company as viewer (skip if already a member)
-        const existing = await (adminClient as any).from('team_members')
-          .select('id').eq('email', data.user.email).maybeSingle()
-        if (!existing.data) {
-          await (adminClient as any).from('team_members').insert({
-            email: data.user.email,
-            user_id: data.user.id,
-            company_id: company.id,
-            role: 'viewer',
-            status: 'active',
-          })
-        }
-        // Redirect to the company board
-        return NextResponse.redirect(`https://${company.slug}.colvy.com/`)
+      if (!id && subdomainSlug) {
+        const res = await (adminClient as any).from('companies').select('id').eq('slug', subdomainSlug).maybeSingle()
+        id = res.data?.id || null
       }
+      const joined = id ? await joinBoard(adminClient, { id: data.user.id, email: data.user.email }, id).catch(() => null) : null
+      if (joined) return NextResponse.redirect(`https://${joined.slug}.colvy.com/`)
     }
 
     // No company params — user confirmed email but needs to complete signup
