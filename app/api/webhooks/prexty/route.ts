@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest, NextResponse, after } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
 import { logWebhookEvent } from '@/lib/webhook-log'
@@ -21,6 +21,13 @@ import { prextyLoyaltyText } from '@/lib/prexty-loyalty'
 import { prextyLineExtras } from '@/lib/prexty-lines'
 
 export const dynamic = 'force-dynamic'
+
+// Work that need not hold up the answer to Prexty: after the response where Next allows it, else
+// started without waiting (a direct call in a test has no request to run it after).
+function runLater(job: () => Promise<unknown>) {
+  const safe = () => job().catch((e: any) => console.error('[prexty] later', e?.message || e))
+  try { after(safe) } catch { void safe() }
+}
 
 const admin = () => createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -389,6 +396,21 @@ export async function POST(req: NextRequest) {
     }
     if (!conv) return NextResponse.json({ ok: true, handled: false, reason: 'Kept the sale, but could not open a conversation for it' })
 
+    // Text receipt: sent now, beside the sale's line and the Orders board below, so the till waits for
+    // the text only and not for Colvy's bookkeeping too (each of those steps is a database round trip).
+    const textNow = isReceiptText && receiptId ? (async () => {
+      // The receipt belongs to this customer (their account can show it too).
+      if (contact?.id) { try { await db.from('prexty_receipts').update({ contact_id: contact.id }).eq('id', receiptId).eq('company_id', companyId) } catch {} }
+      // A double tap sends it once; tapping again a couple of minutes later resends.
+      const fresh = await claimEvent(db, companyId, 0, `receipt_text:${receiptId}:${phoneKey(textE164)}:${Math.floor(Date.now() / 120_000)}`)
+      if (!fresh) return { ok: true, sent: true, deduped: true, receipt: orderNo, conversationId: conv.id }
+      const { data: company } = await db.from('companies').select('*').eq('id', companyId).maybeSingle()
+      const t = await textReceipt(db, { company, key: `pos:${receiptId}`, to: textE164, name: custName || contact?.name || null, conversationId: conv.id, origin: new URL(req.url).origin })
+      return t.ok
+        ? { ok: true, sent: true, receipt: t.number, conversationId: conv.id }
+        : { ok: true, sent: false, optedOut: !!(t as any).optedOut, error: (t as any).error, conversationId: conv.id }
+    })().catch((e: any) => ({ ok: true, sent: false, error: e?.message || 'The text didn’t send.', conversationId: conv.id })) : null
+
     // ── Idempotency: one line per (order), updated in place on status change ─
     // Looked for in all of the business's conversations, not only the one
     // this delivery landed in: the customer may have started another since
@@ -404,10 +426,13 @@ export async function POST(req: NextRequest) {
     let prior: any = await findPrior()
     // Two deliveries at once (Prexty's "processing" and "completed" can be
     // sent together): the first claims the line, the other waits for it.
+    // A text receipt doesn't wait: the delivery that claimed the line posts it.
     const saleKey = Number(orderId)
+    let lineClaimedElsewhere = false
     if (!prior && Number.isSafeInteger(saleKey) && saleKey > 0
       && !(await claimEvent(db, companyId, saleKey, 'prexty_sale_line', { conversation_id: conv.id }))) {
-      for (let waited = 0; !prior && waited < 5000; waited += 250) {
+      lineClaimedElsewhere = true
+      for (let waited = 0; !prior && !isReceiptText && waited < 5000; waited += 250) {
         await new Promise(r => setTimeout(r, 250))
         prior = await findPrior()
       }
@@ -421,6 +446,8 @@ export async function POST(req: NextRequest) {
         changed = true
         await db.from('messages').update({ content: lineText, metadata: meta }).eq('id', prior.id)
       }
+    } else if (isReceiptText && lineClaimedElsewhere) {
+      // The other delivery is posting this sale's line; posting it here too would make two.
     } else {
       isNew = true
       await db.from('messages').insert({
@@ -505,28 +532,22 @@ export async function POST(req: NextRequest) {
     // The register sale on the Orders board, and its receipt under the customer.
     let boardId: string | null = null
     if (isSale) {
-      boardId = await boardSale(contact?.id || null, conv.id)
-      if (contact?.id && receiptId) { try { await db.from('prexty_receipts').update({ contact_id: contact.id }).eq('id', receiptId).eq('company_id', companyId) } catch {} }
-      // A part refund or an exchange at the register: a note where the sale's line is.
-      try {
-        await registerRefundNotes(db, companyId, { convId: prior?.conversation_id || conv.id, saleNo: String(orderNo || orderId), total: num(total), word: saleWord(status), body, fresh: boardRefunds.newRefunds || [] })
-      } catch (e: any) { console.error('[prexty] refund notes', e?.message || e) }
+      const keepOnBoard = async () => {
+        boardId = await boardSale(contact?.id || null, conv.id)
+        if (contact?.id && receiptId && !textNow) { try { await db.from('prexty_receipts').update({ contact_id: contact.id }).eq('id', receiptId).eq('company_id', companyId) } catch {} }
+        // A part refund or an exchange at the register: a note where the sale's line is.
+        try {
+          await registerRefundNotes(db, companyId, { convId: prior?.conversation_id || conv.id, saleNo: String(orderNo || orderId), total: num(total), word: saleWord(status), body, fresh: boardRefunds.newRefunds || [] })
+        } catch (e: any) { console.error('[prexty] refund notes', e?.message || e) }
+      }
+      // A text receipt answers once the text is sent; the board catches up just after.
+      if (textNow) runLater(keepOnBoard)
+      else await keepOnBoard()
     }
 
     db.from('prexty_integrations').update({ last_synced_at: new Date().toISOString() }).eq('company_id', companyId).then(() => {}, () => {})
 
-    if (isReceiptText && receiptId) {
-      // The receipt belongs to this customer (their account can show it too).
-      if (contact?.id) { try { await db.from('prexty_receipts').update({ contact_id: contact.id }).eq('id', receiptId).eq('company_id', companyId) } catch {} }
-      // A double tap sends it once; tapping again a couple of minutes later resends.
-      const fresh = await claimEvent(db, companyId, 0, `receipt_text:${receiptId}:${phoneKey(textE164)}:${Math.floor(Date.now() / 120_000)}`)
-      if (!fresh) return NextResponse.json({ ok: true, sent: true, deduped: true, receipt: orderNo, conversationId: conv.id })
-      const { data: company } = await db.from('companies').select('*').eq('id', companyId).maybeSingle()
-      const t = await textReceipt(db, { company, key: `pos:${receiptId}`, to: textE164, name: custName || contact?.name || null, conversationId: conv.id, origin: new URL(req.url).origin })
-      return NextResponse.json(t.ok
-        ? { ok: true, sent: true, receipt: t.number, conversationId: conv.id }
-        : { ok: true, sent: false, optedOut: !!(t as any).optedOut, error: (t as any).error, conversationId: conv.id })
-    }
+    if (textNow) return NextResponse.json(await textNow)
 
     return NextResponse.json({ ok: true, conversationId: conv.id, order: orderNo, deduped: !isNew && !changed, ...(isSale ? { handled: true, board: boardId, alerted: !!saleAlert } : {}) })
   } catch (e: any) {
