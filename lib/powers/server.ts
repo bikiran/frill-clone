@@ -119,7 +119,9 @@ async function featuresOf(db: any, companyId: string): Promise<Features> {
   const any = (q: PromiseLike<any>) => Promise.resolve(q).then((r: any) => (r?.error ? null : (r?.data?.length || 0) > 0), () => null)
   const active = (t: string) => any(db.from(t).select('id').eq('company_id', companyId).eq('is_active', true).limit(1))
   const [woo, shopify, prexty, numbers, recentCall, google] = await Promise.all([
-    active('woocommerce_integrations'), active('shopify_integrations'), active('prexty_integrations'),
+    active('woocommerce_integrations'), active('shopify_integrations'),
+    // A texting-only Prexty link (no key, lib/prexty-texting-link) brings no orders.
+    any(db.from('prexty_integrations').select('id').eq('company_id', companyId).eq('is_active', true).neq('api_key', '').limit(1)),
     any(db.from('phone_numbers').select('id').eq('company_id', companyId).neq('status', 'released').limit(1)),
     any(db.from('calls').select('id').eq('company_id', companyId).gt('started_at', new Date(Date.now() - 60 * 864e5).toISOString()).limit(1)),
     any(db.from('google_business_accounts').select('id').eq('company_id', companyId).or('is_active.is.null,is_active.eq.true').limit(1)),

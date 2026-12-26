@@ -33,7 +33,10 @@ async function load(cid: string): Promise<StoreStatus | null> {
   // true / false, or null when the read failed (so it can't be told).
   const any = (table: string) => sb.from(table).select('id').eq('company_id', cid).eq('is_active', true).limit(1)
     .then((r: any) => (r?.error ? null : (r?.data?.length || 0) > 0), () => null)
-  const [woo, shopify, prexty] = await Promise.all([any('woocommerce_integrations'), any('shopify_integrations'), any('prexty_integrations')])
+  // A texting-only Prexty link (no key, lib/prexty-texting-link) brings no orders or products.
+  const prextyStore = sb.from('prexty_integrations').select('id').eq('company_id', cid).eq('is_active', true).neq('api_key', '').limit(1)
+    .then((r: any) => (r?.error ? null : (r?.data?.length || 0) > 0), () => null)
+  const [woo, shopify, prexty] = await Promise.all([any('woocommerce_integrations'), any('shopify_integrations'), prextyStore])
   if (woo === null && shopify === null) return null
   const store = woo === true || shopify === true
   return { store, orders: store || prexty === true, products: store || prexty === true, known: true }
