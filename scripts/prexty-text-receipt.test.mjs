@@ -203,6 +203,20 @@ console.log('Text receipt')
   ok(tables.prexty_receipts.length === 1 && tables.contacts.length === 1 && tables.conversations.length === 1, 'one sale, one customer, one conversation')
 }
 
+console.log('Texted straight after the sale')
+{
+  // The sale's own delivery is still posting its line in Colvy when the till asks for the text:
+  // the text goes now, and the line is left to that delivery (no wait, no second line).
+  fresh()
+  tables.order_chat_events = [...(tables.order_chat_events || []), { id: 'claim-1', company_id: CO, order_id: 90210, status: 'prexty_sale_line' }]
+  const t0 = Date.now()
+  const r = await post(sale())
+  const took = Date.now() - t0
+  ok(r.sent === true && sends.length === 1, 'sent', r)
+  ok(took < 1500, 'without waiting for the other delivery (it used to wait up to 5 s)', took)
+  ok(!tables.messages.some(m => m.metadata?.prexty_order), 'no second line for the sale: the other delivery posts it', tables.messages.length)
+}
+
 console.log('Answered plainly')
 {
   fresh()
