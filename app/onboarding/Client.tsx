@@ -4,7 +4,9 @@ import { authFetch } from '@/lib/auth-fetch'
 import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
 import { getCompanyByOwner, getCompanyBySlug, type Company } from '@/lib/board'
-import { boardUrl, redirectToUserAdmin, RESERVED_SUBDOMAINS } from '@/lib/redirect'
+import { RESERVED_SUBDOMAINS } from '@/lib/redirect'
+import { openInWorkspace, joinAndOpenBoard } from '@/lib/board-open'
+import { pendingBoardId } from '@/lib/board-join'
 import { track } from '@/lib/analytics'
 import { readPick, clearPick, pickQuery, formatPick, type PickedNumber } from '@/lib/picked-number'
 import type { SetupStatus, SetupStepKey } from '@/lib/setup-status'
@@ -44,23 +46,6 @@ function tenantSlug(): string | null {
   if (!h.endsWith('.colvy.com') || h === 'www.colvy.com') return null
   const sub = h.slice(0, -'.colvy.com'.length)
   return sub && !sub.includes('.') && !RESERVED_SUBDOMAINS.has(sub) ? sub : null
-}
-
-// Open a page inside the workspace. Signup happens on colvy.com but the
-// workspace lives on its own subdomain with its own sign-in, so the session is
-// handed over the same way the sign-in page does (/auth/handoff, which only
-// forwards to a same-site path).
-async function openInWorkspace(slug: string | undefined, path: string) {
-  const host = window.location.hostname
-  const sameOrigin = !slug || host.includes('localhost') || host.includes('vercel.app') || !host.endsWith('colvy.com') || host === `${slug}.colvy.com`
-  if (sameOrigin) { window.location.href = path; return }
-  if (RESERVED_SUBDOMAINS.has(slug)) { window.location.href = boardUrl(slug, path); return }
-  const { data: { session } } = await supabase.auth.getSession()
-  if (session?.access_token && session?.refresh_token) {
-    window.location.href = `https://${slug}.colvy.com/auth/handoff#access_token=${encodeURIComponent(session.access_token)}&refresh_token=${encodeURIComponent(session.refresh_token)}&next=${encodeURIComponent(path)}`
-    return
-  }
-  window.location.href = boardUrl(slug, path)
 }
 
 type Status = SetupStatus & { full?: boolean }
@@ -165,6 +150,22 @@ export default function OnboardingPage() {
             else if (r.status === 409) { co = await getCompanyByOwner(u.id) } // slug already exists
             // Make sure the fresh workspace is fully set up (membership + seed + domain).
             if (co && token) fetch('/api/companies/ensure-domain', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {})
+          }
+        } catch {}
+      }
+
+      // Still none. Signed up on a business's board: that board is theirs to
+      // open, not a workspace to set up (lib/board-join). In a business's team
+      // (an invited teammate): its admin. A board member: the board.
+      if (!co && !slug) {
+        if (pendingBoardId(u) && await joinAndOpenBoard()) return
+        try {
+          const { data: rows } = await (supabase as any).from('team_members').select('role, status, company_id').eq('user_id', u.id).limit(20)
+          const live = (rows || []).filter((r: any) => String(r.status || '').toLowerCase() !== 'removed')
+          if (live.some((r: any) => String(r.role || '').toLowerCase() !== 'viewer')) { window.location.href = '/admin'; return }
+          if (live[0]?.company_id) {
+            const { data: board } = await (supabase as any).from('companies').select('slug').eq('id', live[0].company_id).maybeSingle()
+            if (board?.slug) { await openInWorkspace(board.slug, '/'); return }
           }
         } catch {}
       }
@@ -287,26 +288,28 @@ export default function OnboardingPage() {
     </div>
   )
 
-  // Loaded, but the workspace couldn't be read (e.g. RLS/replication lag, or
-  // the company row wasn't created). Show a way forward instead of a spinner.
+  // Loaded, and this account has no workspace: not one it owns, none to
+  // recover, not a business's teammate or board member (they've been sent
+  // there). A way forward: create one (or try again, should it have been a
+  // blip reading it).
   if (!company) return (
     <div className="min-h-screen flex items-center justify-center px-6" style={{ background: 'var(--canvas)' }}>
       <div className="max-w-md w-full text-center">
         <div className="mx-auto mb-4 w-14 h-14 rounded-2xl flex items-center justify-center" style={{ background: 'var(--peach)' }}>
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--coral)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" /></svg>
         </div>
-        <h1 className="text-2xl font-black mb-2" style={{ color: 'var(--ink)' }}>Finishing your workspace setup</h1>
+        <h1 className="text-2xl font-black mb-2" style={{ color: 'var(--ink)' }}>No workspace on this account yet</h1>
         <p className="text-base mb-6" style={{ color: 'var(--slate)' }}>
-          Your account is ready, but we couldn&rsquo;t load your workspace just yet. Give it a moment and try again.
+          {user?.email ? <><b style={{ color: 'var(--ink)' }}>{user.email}</b> isn&rsquo;t</> : <>This account isn&rsquo;t</>} part of a business on Colvy. Create a workspace for your business, or if a business invited you, open the link in their invite.
         </p>
-        <div className="flex items-center justify-center gap-3">
-          <button onClick={() => window.location.reload()}
+        <div className="flex items-center justify-center gap-3 flex-wrap">
+          <a href="/admin/new-workspace"
             className="px-6 py-2.5 rounded-xl font-semibold text-white cursor-pointer" style={{ background: 'var(--coral)' }}>
-            Retry
-          </button>
-          <button onClick={async () => { if (user) await redirectToUserAdmin(user.id); else window.location.href = '/admin' }}
+            Create a workspace
+          </a>
+          <button onClick={() => window.location.reload()}
             className="px-6 py-2.5 rounded-xl border font-medium cursor-pointer" style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}>
-            Go to dashboard
+            Try again
           </button>
         </div>
       </div>

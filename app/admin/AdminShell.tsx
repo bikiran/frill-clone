@@ -845,6 +845,9 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
         setAuthed(true)
         return
       }
+      // No workspace yet: creating one is the way in (onboarding offers it to
+      // an account that isn't part of any business).
+      if (window.location.pathname.startsWith('/admin/new-workspace')) { setCompany(null); setAuthed(true); return }
       // Not an admin of anything — deny
       if (isBackendDown()) throw new Error(BACKEND_DOWN); clearAdminGate(); router.push('/')
     }).catch(() => setAuthError(true))

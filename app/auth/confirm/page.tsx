@@ -7,6 +7,18 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Suspense } from 'react'
 import ColvyLogo from '@/components/ColvyLogo'
 import { StatusMark } from '@/components/StatusMark'
+import { joinAndOpenBoard } from '@/lib/board-open'
+import { pendingBoardId } from '@/lib/board-join'
+
+// Signed up on a business's board (acme.colvy.com/signup) and has no workspace
+// of their own: join that board and open it (lib/board-join). The business
+// owner's setup (/onboarding) has nothing for them.
+async function boardSignup(user: any): Promise<boolean> {
+  if (!pendingBoardId(user)) return false
+  const { data: owns } = await (supabase as any).from('companies').select('id').eq('owner_id', user.id).limit(1)
+  if (owns?.length) return false
+  return joinAndOpenBoard()
+}
 
 // After a magic link: owners to their admin, staff to this workspace's admin,
 // everyone else (people who use the board) to the board.
@@ -63,6 +75,8 @@ function ConfirmHandler() {
           }
 
           if (type === 'signup') {
+            setStatus('Account confirmed. Opening the board…')
+            if (data?.user && await boardSignup(data.user)) return
             setStatus('Account confirmed. Setting up your workspace…')
             router.push('/onboarding')
             return
@@ -98,6 +112,8 @@ function ConfirmHandler() {
           const magic = takeMagicLink()
           if (magic?.next) { window.location.href = magic.next; return }
           if (magic) { await landSignedIn(session.user.id); return }
+          // A board sign-up's confirmation whose tokens Supabase took first.
+          if (await boardSignup(session.user)) return
           await redirectToUserAdmin(session.user.id)
           return
         }
