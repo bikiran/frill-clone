@@ -48,6 +48,8 @@ export default function ReceiptDoc({ r }: { r: PortalReceipt }) {
         {r.adjustments.map((a, i) => <div key={i}><span>{a.label}</span><span>{a.cents < 0 ? `−${m(-a.cents)}` : m(a.cents)}</span></div>)}
         <div className="tot"><span>Total{r.currency !== 'AUD' ? ` (${r.currency})` : ''}</span><span>{m(r.totalCents)}</span></div>
         {r.gstCents ? <div className="gst"><span>Includes GST of</span><span>{m(r.gstCents)}</span></div> : null}
+        {r.status === 'layby' && r.paidCents != null ? <div><span>Paid so far</span><span>{m(r.paidCents)}</span></div> : null}
+        {r.status === 'layby' && r.balanceCents != null ? <div className="tot due"><span>Balance due</span><span>{m(r.balanceCents)}</span></div> : null}
       </div>
       <div className={`pt-rc-paid ${r.status}`}>
         <b>{r.statusLabel}</b>
@@ -96,7 +98,7 @@ export const RECEIPT_CSS = `
 .pt-rc-sum .gst{font-size:13px}
 .pt-rc-paid{display:flex;align-items:center;gap:10px;margin-top:20px;padding:12px 14px;border-radius:12px;background:#ecfdf5;color:#065f46;font-size:13.5px}
 .pt-rc-paid b{font-size:14px}
-.pt-rc-paid.unpaid{background:#fff7ed;color:#9a3412}
+.pt-rc-paid.unpaid,.pt-rc-paid.layby{background:#fff7ed;color:#9a3412}
 .pt-rc-paid.refunded,.pt-rc-paid.cancelled{background:#f4f4f5;color:#3f3f46}
 .pt-rc-links{display:flex;flex-direction:column;gap:6px;margin:16px 0 0;font-size:13.5px}
 .pt-rc-links a{color:#111;font-weight:650}

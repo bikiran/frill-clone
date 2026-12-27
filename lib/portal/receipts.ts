@@ -27,8 +27,11 @@ export type PortalReceipt = {
   totalCents: number
   currency: string
   gstCents: number | null
-  status: 'paid' | 'unpaid' | 'refunded' | 'cancelled'
+  status: 'paid' | 'unpaid' | 'refunded' | 'cancelled' | 'layby'
   statusLabel: string
+  /** An open lay-by: paid towards it so far, and what is still owed. */
+  paidCents?: number | null
+  balanceCents?: number | null
   paymentMethod: string | null
   paidAt: string | null
   where: string | null
@@ -117,7 +120,7 @@ export async function buildReceipt(db: any, companyId: string, key: string, owne
       ref: pos && o.pos_sale_id && o.woo_order_id != null ? `Order #${o.woo_order_id}` : null,
       date: o.order_date || d.date_created || o.created_at, business, customer: contact?.name || wooName(o) || null,
       lines, adjustments, totalCents: cents(o.total), currency: String(o.currency || 'AUD').toUpperCase(), gstCents: gst ? cents(gst) : null,
-      status, statusLabel: { paid: 'Paid', unpaid: 'Not paid yet', refunded: 'Refunded', cancelled: 'Cancelled' }[status],
+      status, statusLabel: { paid: 'Paid', unpaid: 'Not paid yet', refunded: 'Refunded', cancelled: 'Cancelled', layby: 'Lay-by' }[status],
       paymentMethod: d.payment_method_title ? String(d.payment_method_title).slice(0, 60) : null, paidAt: d.date_paid || (pos ? o.order_date : null),
       where: pos ? `In store${o.pos_outlet ? ` at ${String(o.pos_outlet).slice(0, 60)}` : ''}` : 'Online order', shopUrl, cardReceiptUrl: null,
     }
@@ -143,7 +146,8 @@ export async function buildReceipt(db: any, companyId: string, key: string, owne
       if (Number(a?.amount)) adjustments.push({ label: String(a.label || 'Adjustment').slice(0, 60), cents: cents(a.amount) })
     }
     const st = String(o.status || '').toLowerCase()
-    const status: PortalReceipt['status'] = /refund/.test(st) ? 'refunded' : /cancel|void/.test(st) ? 'cancelled' : 'paid'
+    const lb = st === 'lay_by' && d.lay_by && typeof d.lay_by === 'object' ? d.lay_by : null
+    const status: PortalReceipt['status'] = /refund/.test(st) ? 'refunded' : /cancel|void/.test(st) ? 'cancelled' : lb ? 'layby' : 'paid'
     const gst = num(d.tax)
     const pays = (Array.isArray(d.payments) ? d.payments : []).map((p: any) => String(p?.method || '').trim()).filter(Boolean)
     const business = await businessOf(db, companyId)
@@ -152,9 +156,10 @@ export async function buildReceipt(db: any, companyId: string, key: string, owne
       number: String(o.sale_no || o.prexty_order_id), ref: null,
       date: o.sold_at || o.created_at, business, customer: contact?.name || d.customer_name || null,
       lines, adjustments, totalCents: cents(o.total), currency: String(o.currency || 'AUD').toUpperCase(), gstCents: gst ? cents(gst) : null,
-      status, statusLabel: { paid: 'Paid', unpaid: 'Not paid yet', refunded: 'Refunded', cancelled: 'Cancelled' }[status],
+      status, statusLabel: { paid: 'Paid', unpaid: 'Not paid yet', refunded: 'Refunded', cancelled: 'Cancelled', layby: 'Lay-by' }[status],
       paymentMethod: pays.length ? Array.from(new Set(pays)).join(', ').slice(0, 60) : null, paidAt: o.sold_at || null,
       where: `In store${o.outlet_name ? ` at ${String(o.outlet_name).slice(0, 60)}` : ''}`, shopUrl: null, cardReceiptUrl: null,
+      ...(status === 'layby' && lb ? { paidCents: num(lb.paid) == null ? null : cents(lb.paid), balanceCents: num(lb.balance_due) == null ? null : cents(lb.balance_due) } : {}),
     }
   }
 
@@ -181,7 +186,7 @@ export async function buildReceipt(db: any, companyId: string, key: string, owne
       title: business.abn && gst && gst > 0 ? 'Tax invoice' : 'Receipt', number: o.order_number ? `#${String(o.order_number).replace(/^#/, '')}` : String(o.id).slice(0, 8), ref: null,
       date: o.order_date || o.created_at, business, customer: contact?.name || o.customer_name || null, lines, adjustments, totalCents: cents(o.total),
       currency: String(o.currency || 'AUD').toUpperCase(), gstCents: gst ? cents(gst) : null, status,
-      statusLabel: { paid: 'Paid', unpaid: 'Not paid yet', refunded: 'Refunded', cancelled: 'Cancelled' }[status],
+      statusLabel: { paid: 'Paid', unpaid: 'Not paid yet', refunded: 'Refunded', cancelled: 'Cancelled', layby: 'Lay-by' }[status],
       paymentMethod: null, paidAt: null, where: 'Online order', shopUrl: null, cardReceiptUrl: null,
     }
   }
@@ -203,7 +208,7 @@ export async function buildReceipt(db: any, companyId: string, key: string, owne
     title: 'Receipt', number: String(p.id).replace(/-/g, '').slice(0, 8).toUpperCase(), ref: null, date: p.paid_at || p.created_at, business, customer: payer,
     lines: [{ name: String(p.description || 'Payment').slice(0, 120), qty: 1, cents: Number(p.amount_cents) || 0 }], adjustments,
     totalCents: (Number(p.amount_cents) || 0) - (adjustments.length ? Number(p.refunded_cents) : 0), currency: String(p.currency || 'aud').toUpperCase(), gstCents: null,
-    status, statusLabel: { paid: 'Paid', unpaid: 'Not paid yet', refunded: 'Refunded', cancelled: 'Payment failed' }[status],
+    status, statusLabel: { paid: 'Paid', unpaid: 'Not paid yet', refunded: 'Refunded', cancelled: 'Payment failed', layby: 'Lay-by' }[status],
     paymentMethod: status === 'paid' || status === 'refunded' ? 'Card' : null, paidAt: p.paid_at || null, where: null, shopUrl: null,
     cardReceiptUrl: /^https:\/\//.test(String(p.receipt_url || '')) ? p.receipt_url : null,
   }
