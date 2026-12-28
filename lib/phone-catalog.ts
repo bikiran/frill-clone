@@ -12,6 +12,7 @@
 // while a caller waits. Refreshed when stale, during a call's greeting.
 
 import { readStoreJson } from '@/lib/store-response'
+import { prextyIntegration, prextyNames } from '@/lib/prexty-catalogue'
 
 const ROLE = 'phone'
 const ACTION = 'catalog'
@@ -167,6 +168,11 @@ async function wooTitles(db: any, companyId: string): Promise<string[] | null> {
   return [...first.rows, ...more.flat()].map((p: any) => String(p?.name || '')).filter(Boolean)
 }
 
+async function prextyTitles(db: any, companyId: string): Promise<string[] | null> {
+  const px = await prextyIntegration(db, companyId)
+  return px ? prextyNames(px) : null
+}
+
 async function shopifyTitles(db: any, companyId: string): Promise<string[] | null> {
   const { data } = await db.from('shopify_products').select('name').eq('company_id', companyId).limit(3000)
   return data?.length ? data.map((p: any) => String(p.name || '')).filter(Boolean) : null
@@ -181,7 +187,10 @@ export async function refreshPhoneCatalog(db: any, companyId: string, opts: { fo
   if (!opts.force && current?.at && Date.now() - Date.parse(current.at) < STALE_MS) return current
   try {
     const [titles, locs] = await Promise.all([
-      wooTitles(db, companyId).catch(() => null).then(t => t || shopifyTitles(db, companyId).catch(() => null)),
+      // Prexty first (where stock answers come from too), then WooCommerce, then Shopify.
+      prextyTitles(db, companyId).catch(() => null)
+        .then(t => t || wooTitles(db, companyId).catch(() => null))
+        .then(t => t || shopifyTitles(db, companyId).catch(() => null)),
       Promise.resolve(db.from('company_locations').select('label, suburb').eq('company_id', companyId)).then((r: any) => r.data || [], () => []),
     ])
     if (!titles) return current

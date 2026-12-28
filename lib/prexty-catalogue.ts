@@ -71,6 +71,29 @@ export const prextyByProduct = async (integ: PrextyIntegration, list: (number | 
 export const prextyBySku = (integ: PrextyIntegration, sku: string, fetcher?: typeof fetch) =>
   ask(integ, { sku: String(sku).trim().slice(0, 80), paginate: '30' }, fetcher)
 
+/**
+ * Product names for the phone AI's word list (lib/phone-catalog): newest first, a page of 100 options at a time,
+ * up to `maxPages`. Null when Prexty couldn't be asked, so the caller falls back to another store.
+ */
+export async function prextyNames(integ: PrextyIntegration, maxPages = 10, fetcher?: typeof fetch): Promise<string[] | null> {
+  const page = async (n: number): Promise<{ rows: PrextyRow[]; last: number } | null> => {
+    try {
+      const url = new URL(`${String(integ.base_url || 'https://prexty.com').replace(/\/+$/, '')}/api/v1/products`)
+      url.searchParams.set('paginate', '100'); url.searchParams.set('page', String(n))
+      const res = await (fetcher || fetch)(url.toString(), { headers: { 'X-Prexty': integ.api_key, Accept: 'application/json' }, signal: AbortSignal.timeout(15000) })
+      if (!res.ok) return null
+      const p: any = (await res.json().catch(() => null))?.data?.products
+      const rows = Array.isArray(p?.data) ? p.data : Array.isArray(p) ? p : null
+      return rows ? { rows, last: Number(p?.last_page) || 1 } : null
+    } catch { return null }
+  }
+  const first = await page(1)
+  if (!first) return null
+  const more = await Promise.all(Array.from({ length: Math.max(0, Math.min(first.last, maxPages) - 1) }, (_, i) => page(i + 2).then(r => r?.rows || [])))
+  const names = [...first.rows, ...more.flat()].map(r => String(r?.name || '').trim()).filter(Boolean)
+  return names.length ? Array.from(new Set(names)) : null
+}
+
 /** "prexty:12" → { optionId: 12 }; "prexty:p4" → { productId: 4 }; anything else → null. */
 export function parsePrextyKey(key: unknown): { optionId?: number; productId?: number } | null {
   const m = /^prexty[:#-](p)?(\d+)$/i.exec(String(key ?? '').trim())

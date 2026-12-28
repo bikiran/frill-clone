@@ -307,5 +307,22 @@ console.log('Linking waiting customers to Prexty')
   ok(tables.messages.length === 0, 'nobody is messaged')
 }
 
+// The phone AI's word list comes from Prexty when it's connected.
+{
+  fresh()
+  tables.agent_policies = []; tables.woocommerce_integrations = []
+  const { prextyNames } = await import('../lib/prexty-catalogue.ts')
+  const names = await prextyNames({ company_id: CO, api_key: 'key-test', base_url: SHOP })
+  ok(Array.isArray(names) && names.includes('Water Test Service') && new Set(names).size === names.length, 'Prexty product names, each once', names)
+  ok(prextyCalls[0]?.paginate === '100' && prextyCalls[0]?.page === '1', 'asked a page of 100', prextyCalls[0])
+  prextyDown = true
+  ok(await prextyNames({ company_id: CO, api_key: 'key-test', base_url: SHOP }) === null, 'null when Prexty is down (falls back)')
+  prextyDown = false
+  const { refreshPhoneCatalog } = await import('../lib/phone-catalog.ts')
+  const cat = await refreshPhoneCatalog(db, CO, { force: true })
+  ok(cat?.names?.includes('Water Test Service'), 'phone word list filled from Prexty', cat)
+  ok(cat?.places?.includes('Oakleigh'), 'store suburbs kept', cat?.places)
+}
+
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nAll checks passed')
 process.exit(failures ? 1 : 0)
