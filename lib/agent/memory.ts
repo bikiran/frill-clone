@@ -18,6 +18,7 @@ import { listingContext } from '@/lib/listings-server'
 import { colvyWeek, weekText } from '@/lib/business-hours'
 import { renderMemory } from './business-memory'
 import { loadCustomerActivity } from './customer-activity'
+import { chatVisitor, onlyTyped, visitorText, type Visitor } from '@/lib/chat-identity'
 
 export type ContextRef = { type: string; id: string; label: string }
 
@@ -26,6 +27,8 @@ export type AgentContextPack = {
   businessText: string
   customerText: string
   verification: 'verified' | 'probable' | 'unknown'
+  /** In a website chat: what its visitor typed, all the agent knows of them (lib/chat-identity). */
+  visitor: Visitor | null
   timezone: string
   /** How the business wants replies to sound (Business Memory → tone). */
   toneText: string
@@ -40,7 +43,8 @@ function validTz(tz: any): boolean {
 
 const digits = (s: any) => String(s || '').replace(/\D/g, '').slice(-9)
 
-export async function buildContext(db: any, companyId: string, opts: { conversationId?: string | null; contactId?: string | null }): Promise<AgentContextPack> {
+// opts.channel: the channel the message being answered arrived on, when known.
+export async function buildContext(db: any, companyId: string, opts: { conversationId?: string | null; contactId?: string | null; channel?: string | null }): Promise<AgentContextPack> {
   const refs: ContextRef[] = []
 
   const [{ data: co }, { data: locs }, { data: mem }] = await Promise.all([
@@ -73,9 +77,11 @@ export async function buildContext(db: any, companyId: string, opts: { conversat
   let contactId = opts.contactId || null
   let channel: string | null = null
   let smsNumber: string | null = null
+  let thread: any = null
   if (opts.conversationId) {
-    const { data: conv } = await db.from('conversations').select('id, contact_id, channel, sms_number').eq('company_id', companyId).eq('id', opts.conversationId).maybeSingle()
+    const { data: conv } = await db.from('conversations').select('id, company_id, contact_id, channel, sms_number, visitor_id').eq('company_id', companyId).eq('id', opts.conversationId).maybeSingle()
     if (conv) {
+      thread = conv
       refs.push({ type: 'conversation', id: conv.id, label: `Conversation (${conv.channel || 'chat'})` })
       contactId = contactId || conv.contact_id || null
       channel = conv.channel || null
@@ -85,24 +91,30 @@ export async function buildContext(db: any, companyId: string, opts: { conversat
   const cust: string[] = []
   let verification: AgentContextPack['verification'] = 'unknown'
   let contactRow: { email?: string | null; phone?: string | null } | null = null
+  let typed = await onlyTyped(db, thread, null, opts.channel)
   if (contactId) {
     const [{ data: c }, { data: cm }] = await Promise.all([
       db.from('contacts').select('id, name, email, phone').eq('company_id', companyId).eq('id', contactId).maybeSingle(),
       db.from('customer_memory').select('id, kind, content, sensitive').eq('company_id', companyId).eq('contact_id', contactId).eq('sensitive', false).limit(30).then((r: any) => r, () => ({ data: [] })),
     ])
     if (c) {
-      contactRow = c
       refs.push({ type: 'contact', id: c.id, label: c.name || 'Customer' })
+      typed = await onlyTyped(db, thread, c, opts.channel)
+    }
+    if (c && !typed) {
+      contactRow = c
       cust.push(`Customer: ${c.name || 'name unknown'}${c.email ? `, ${c.email}` : ''}${c.phone ? `, ${c.phone}` : ''} (contact id ${c.id})`)
       // Texting from the number on file is a strong signal it's them; a linked
       // contact on chat is likely but not proven.
       verification = channel === 'sms' && smsNumber && c.phone && digits(smsNumber) === digits(c.phone) ? 'verified' : 'probable'
     }
-    for (const m of (cm || []) as any[]) {
+    for (const m of (typed ? [] : cm || []) as any[]) {
       cust.push(`- ${m.kind}: ${String(m.content).slice(0, 400)}`)
       refs.push({ type: 'customer_memory', id: m.id, label: m.kind })
     }
   }
+  const visitor = typed ? await chatVisitor(db, thread) : null
+  if (visitor) cust.push(`They started a chat on the website.\n${visitorText(visitor)}\nFor an order, ask for its number: find_customer_orders checks it against the email and mobile they gave.`)
   if (!cust.length) cust.push('Customer: not identified yet.')
   cust.push(`Identity: ${verification === 'verified' ? 'verified (messaging from the phone number on file)' : verification === 'probable' ? 'probably this customer (linked to the conversation, not proven)' : 'unknown'}`)
   // The Marketplace listing this conversation is about (lib/listings.ts):
@@ -128,7 +140,7 @@ export async function buildContext(db: any, companyId: string, opts: { conversat
     companyName: co?.name || 'the business',
     businessText: biz.join('\n\n') || 'No business details saved yet.',
     customerText: cust.join('\n'),
-    verification, contactId, refs,
+    verification, visitor, contactId, refs,
     toneText: memory.toneText,
     timezone,
   }

@@ -193,7 +193,7 @@ export async function runAgent(db: any, runId: string, deadline: number, model: 
     if (run.mode === 'live' && !role.enabled) return finishRun({ status: 'cancelled', summary: `${role.name} is switched off for this business.` })
     if (!(await agentsOnPlan(db, run.company_id))) return finishRun({ status: 'cancelled', summary: `${AGENTS_PLAN_MESSAGE} This workspace’s plan doesn’t include them.` })
 
-    const pack = await buildContext(db, run.company_id, { conversationId: run.conversation_id, contactId: run.contact_id })
+    const pack = await buildContext(db, run.company_id, { conversationId: run.conversation_id, contactId: run.contact_id, channel: run.input?.channel || null })
     if (!run.started_at) {
       await db.from('agent_runs').update({ started_at: nowIso(), context_refs: pack.refs, contact_id: run.contact_id || pack.contactId }).eq('id', run.id)
       await trail.add({ kind: 'context', status: 'ok', output: { refs: pack.refs, verification: pack.verification } })
@@ -209,7 +209,7 @@ export async function runAgent(db: any, runId: string, deadline: number, model: 
       siteOrigin: process.env.NEXT_PUBLIC_SITE_URL || 'https://colvy.com',
       runId: run.id, roleKey: role.key, roleName: role.name, mode: run.mode,
       conversationId: run.conversation_id || null, contactId: run.contact_id || pack.contactId,
-      customerVerification: pack.verification,
+      customerVerification: pack.verification, visitor: pack.visitor,
       // startedAt: "has a person replied since?" checks before acting alone.
       scratch: { startedAt: run.created_at || nowIso(), runInput: run.input || {} },
     }
@@ -234,7 +234,10 @@ export async function runAgent(db: any, runId: string, deadline: number, model: 
     sentTools = tools; sentActions = actions
     // Only tasks tied to this conversation, customer or order — never the business's other work.
     let openTasks: string | null = null
-    if (actions.some(a => a.key === 'create_task')) {
+    if (actions.some(a => a.key === 'create_task') && pack.visitor) {
+      // The team's jobs for the customer this visitor may not be (lib/chat-identity).
+      openTasks = 'Not listed in a website chat. If the team already has this job open, create_task adds to it by itself.'
+    } else if (actions.some(a => a.key === 'create_task')) {
       const open = await loadOpenTasks(db, { companyId: run.company_id, conversationId: run.conversation_id, contactId: actx.contactId, orderId: run.input?.orderId || null, scopedOnly: true }).catch(() => [])
       actx.scratch.offeredTaskIds = open.slice(0, 8).map(t => t.id)   // existingTaskId must be one of these
       openTasks = openTasksPromptBlock(open)

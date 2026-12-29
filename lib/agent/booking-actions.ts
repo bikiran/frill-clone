@@ -155,10 +155,11 @@ function proven(ctx: ActionContext): Set<string> { return (ctx.scratch.provenBoo
 // never from an email or number they type, which anyone could give:
 //   • verified (texting from the number on file) or the phone line's caller
 //     ID: their bookings in full, with the manage link;
-//   • probably them (a chat linked to a contact, not proven): their on-file
-//     bookings, but only service, day and time — the link goes to the phone
+//   • probably them (say a Facebook message linked to a contact, not proven):
+//     their on-file bookings, but only service, day and time — the link goes to the phone
 //     or email on the booking;
-//   • unknown: the email or phone they booked with AND the booking's date,
+//   • unknown, and anyone in a website chat (lib/chat-identity): the email or
+//     phone they booked with AND the booking's date,
 //     both matching; again only service, day and time, link sent to what's on
 //     the booking. Not "theirs" for moving or cancelling in chat.
 export const findMyBookings: ActionDef = {
@@ -195,9 +196,10 @@ export const findMyBookings: ActionDef = {
       for (const r of lists.flat()) seen.set(r.id, r)
       rows = [...seen.values()].sort((x, y) => Date.parse(x.starts_at) - Date.parse(y.starts_at))
     } else {
-      const email = lc(args?.email), phone = String(args?.phone || '')
+      // In a website chat, the email and mobile they gave when they opened it.
+      const email = lc(args?.email || ctx.visitor?.email), phone = String(args?.phone || ctx.visitor?.phone || '')
       const date = /^\d{4}-\d{2}-\d{2}$/.test(String(args?.date || '')) ? String(args.date) : ''
-      if ((!email && tail9(phone).length < 8) || !date) return { ok: true, data: { bookings: [], needs: 'Ask for the email or mobile number they booked with AND the date of the booking.' } }
+      if ((!email && tail9(phone).length < 8) || !date) return { ok: true, data: { bookings: [], needs: email || tail9(phone).length >= 8 ? 'Ask for the date of the booking.' : 'Ask for the email or mobile number they booked with AND the date of the booking.' } }
       const found = await findCustomerBookings(ctx.db, ctx.companyId, { email: email || null, phone: tail9(phone).length >= 8 ? phone : null }, { fromIso, cols, limit: 20 })
       rows = found.filter(b => dateInTz(Date.parse(b.starts_at), b.timezone || tz) === date)
     }
@@ -261,7 +263,8 @@ export const bookingLink: ActionDef = {
     if (!bc || bc.settings.enabled === false) return { ok: false, error: 'Online booking isn’t switched on for this business.' }
     const service = args?.service ? await findService(ctx, args.service) : null
     try {
-      const inv = await createInvite(ctx.db, { companyId: ctx.companyId, contactId: ctx.contactId, conversationId: ctx.conversationId, serviceId: service?.id || null })
+      // The page opens with the contact's name, email and phone filled in: only for someone known to be them.
+      const inv = await createInvite(ctx.db, { companyId: ctx.companyId, contactId: ctx.customerVerification === 'unknown' ? null : ctx.contactId, conversationId: ctx.conversationId, serviceId: service?.id || null })
       const url = `${bookingPageUrl(bc.company, service?.slug)}?i=${inv.token}`
       return { ok: true, data: { link: url, service: service?.name || null }, summary: `Booking link${service ? ` for ${service.name}` : ''}` }
     } catch (e: any) { return { ok: false, error: /booking_invites/.test(String(e?.message)) ? 'Online booking isn’t set up yet.' : e?.message || 'Couldn’t make the link.' } }

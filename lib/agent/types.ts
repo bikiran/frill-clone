@@ -5,6 +5,8 @@
 // code path. The model only ever *requests* actions; every request goes through
 // the policy engine, and every step is recorded in agent_steps.
 
+import type { Visitor } from '@/lib/chat-identity'
+
 export type Autonomy = 'off' | 'suggest' | 'prepare' | 'act_within_limits' | 'autonomous'
 export const AUTONOMY_ORDER: Autonomy[] = ['off', 'suggest', 'prepare', 'act_within_limits', 'autonomous']
 export const autonomyRank = (a: Autonomy) => AUTONOMY_ORDER.indexOf(a)
@@ -49,6 +51,8 @@ export type ActionContext = {
   contactId: string | null
   /** How sure we are the person in the conversation is this contact. */
   customerVerification: 'verified' | 'probable' | 'unknown'
+  /** In a website chat: what its visitor typed. contactId is then only the team's link (lib/chat-identity). */
+  visitor?: Visitor | null
   /** Run-scoped state actions can share (e.g. orders the customer proved are theirs). */
   scratch: Record<string, any>
 }

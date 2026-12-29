@@ -15,6 +15,7 @@ import type { ActionContext, ActionDef, ActionResult, JsonSchema, PolicyLimits }
 import { AUTO_TOPICS } from './pilot'
 import { serviceWindow } from '@/lib/whatsapp-core'
 import { answerableFrom } from '@/lib/widget-access'
+import { teamNote } from '@/lib/chat-visible'
 import { findCustomerOrders, checkOrderStatus } from './order-actions'
 import { getBusinessHours } from './business-actions'
 import { getReview, replyToReviewAction } from './review-actions'
@@ -71,7 +72,8 @@ const getConversation: ActionDef = {
     // In a website chat, not the texts and emails on the same conversation:
     // whoever is in the chat may not be who sent them (lib/chat-visible).
     const all = (msgs || []).reverse().filter((m: any) => !m.is_internal)
-    const readable = await answerableFrom<any>(ctx.db, conv, all, all.length > 0 && (msgs || []).length === limit)
+    // Nor, for someone who only typed the customer's details and now texts, the team's notes on that customer.
+    const readable = (await answerableFrom<any>(ctx.db, conv, all, all.length > 0 && (msgs || []).length === limit)).filter((m: any) => !ctx.visitor || !teamNote(m))
     const messages = readable.map((m: any) => ({
       from: m.sender_type === 'visitor' ? 'customer' : m.sender_type === 'agent' ? (m.is_ai ? 'ai' : 'staff') : 'system',
       text: String(m.content || '').slice(0, 1500), at: m.created_at,
@@ -175,9 +177,19 @@ const askKnowledge: ActionDef = {
   },
 }
 
+const getContactBase = readTool('get_contact', 'A customer’s saved details by contact id.', obj({ contactId: { type: 'string' } }, ['contactId']), true)
+const getContact: ActionDef = {
+  ...getContactBase,
+  async run(ctx, args) {
+    // Not to someone who may not be them: in a website chat, all there is, is what they typed (lib/chat-identity).
+    if (ctx.customerVerification === 'unknown') return { ok: true, data: { contact: null, note: 'They aren’t confirmed as a saved customer, so no saved details are shown. Go by what they’ve told you.' } }
+    return getContactBase.run(ctx, args)
+  },
+}
+
 const READS: ActionDef[] = [
   getConversation,
-  readTool('get_contact', 'A customer’s saved details by contact id.', obj({ contactId: { type: 'string' } }, ['contactId']), true),
+  getContact,
   askKnowledge,
   readTool('check_stock', 'Live stock for a product by name or SKU, with each product’s productId (for add_to_waitlist). Where the business has set up stock by store, each product also lists stores (its stock at each store) and storeStock says which store the customer asked about or this conversation belongs to: then answer per store, e.g. “We have 3 at Richmond and none at Fitzroy.”', obj({ query: { type: 'string' }, store: { type: 'string', description: 'The store or suburb the customer asked about, if they named one (e.g. “Richmond”).' } }, ['query']), true),
   // Staff-only lookups: they search across ALL customers, so a customer-facing
@@ -253,6 +265,10 @@ const createTask: ActionDef = {
     if (r.action === 'held' || r.action === 'skipped') {
       // Not handled: say so plainly, so the agent can't claim it was.
       return { ok: false, error: `No task was made: ${r.reason || 'held back'} Don’t tell anyone a task exists — escalate_to_human if a person needs to know.` }
+    }
+    if (r.action === 'updated' && ctx.visitor) {
+      // Which job it was is the team's business, not this visitor's (lib/chat-identity).
+      return { ok: true, data: { created: false, updated: true, note: 'The team already has this job open, so it was added to that.' }, summary: r.summary }
     }
     if (r.action === 'updated') {
       // No entity on the step: "Why?" on the task still opens the run that made it.

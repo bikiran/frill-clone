@@ -290,7 +290,7 @@ export async function loadPhoneContext(db: any, state: PhoneCallState, args: { c
   // The week's hours are only looked up ahead when the AI may talk about them.
   const hours = skills.hours ? getAction('get_business_hours') : null
   const [ctx, contact, hoursOut] = await Promise.all([
-    buildContext(db, args.companyId, { conversationId: args.conversationId, contactId: args.contactId }).catch(() => null),
+    buildContext(db, args.companyId, { conversationId: args.conversationId, contactId: args.contactId, channel: 'phone' }).catch(() => null),
     args.contactId
       ? db.from('contacts').select('phone').eq('id', args.contactId).maybeSingle().then((r: any) => r.data, () => null)
       : Promise.resolve(null),
