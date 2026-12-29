@@ -1,5 +1,6 @@
 import { internalHeaders } from '@/lib/internal-call'
 import { readSmsOptIn } from '@/lib/channel-choice-server'
+import { customerNumber } from '@/lib/chat-identity'
 // Delivering a scheduled reply (server only). Shared by the cron worker and the
 // inbox's "Send now", so both send exactly the way the inbox does live:
 //   Instagram / Messenger → /api/meta/send
@@ -56,10 +57,10 @@ export async function deliverScheduled(db: any, base: string, sm: any): Promise<
     if (String(sm.channel || '') === 'sms_auto') {
       let to: string | null = conv.sms_number || null
       if (conv.contact_id) {
-        const { data: ct } = await db.from('contacts').select('phone').eq('id', conv.contact_id).maybeSingle()
+        const { data: ct } = await db.from('contacts').select('id, phone, created_at').eq('id', conv.contact_id).maybeSingle()
         // A conversation that began as a website chat has the number its visitor
         // typed, who may not be this customer.
-        to = (conv.visitor_id ? ct?.phone || to : to || ct?.phone) || null
+        to = (conv.visitor_id && ct?.phone) || await customerNumber(db, conv, ct)
       }
       if (!to) return { ok: false, error: 'no phone number on this conversation' }
       const r = await fetch(`${base}/api/telnyx/sms/send`, {

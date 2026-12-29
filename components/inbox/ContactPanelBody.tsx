@@ -31,6 +31,7 @@ import { useInbox } from '@/components/inbox/InboxContext'
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import ContactTags from '@/components/inbox/ContactTags'
+import GivenInChat from '@/components/inbox/GivenInChat'
 import GuestGlance from '@/components/restaurant/GuestGlance'
 import JobGlance from '@/components/jobs/JobGlance'
 import SendReceipt from '@/components/orders/SendReceipt'
@@ -493,6 +494,7 @@ export default function ContactPanelBody() {
                   )}
                   </>)
                 })()}
+                <GivenInChat />
 
                 {/* ── What they said in public ───────────────────────────
                     Their latest Google review and Instagram / Facebook comment,

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { deliverAutomatedMessage } from '@/lib/channel-fallback'
 import { readSmsOptIn, smsConsentFor } from '@/lib/channel-choice-server'
+import { customerNumber } from '@/lib/chat-identity'
 
 export const dynamic = 'force-dynamic'
 
@@ -73,7 +74,7 @@ export async function POST(req: NextRequest) {
         if (!email) threadEmail = ct?.email || null
         const websiteChat = !!cv?.visitor_id || ['widget', 'live_chat'].includes(String(cv?.channel || '').toLowerCase())
         const noOptIn = websiteChat && !!cv?.sms_number && cv.sms_enabled === false
-        const n: string | null = !phone && !noOptIn ? cv?.sms_number || ct?.phone || null : null
+        const n: string | null = !phone && !noOptIn ? await customerNumber(db, cv, ct) : null
         if (n && (await smsConsentFor(db, companyId, n, cv?.contact_id || order.contact_id || null)) === 'ok'
           && (await readSmsOptIn(db, { companyId, conv: cv, contact: ct, phone: n })) !== false) threadPhone = n
       } catch { /* couldn't be read or checked: nothing from the thread */ }

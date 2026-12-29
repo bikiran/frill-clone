@@ -10,6 +10,7 @@ import { findCustomerGoogleReview } from '@/lib/review-match'
 import { withJobLog } from '@/lib/job-log'
 import { isLiveOnPage, isMobileNumber } from '@/lib/channel-choice'
 import { readSmsOptIn, smsConsentFor } from '@/lib/channel-choice-server'
+import { customerNumber } from '@/lib/chat-identity'
 import { DEFAULT_REVIEW_CHANNELS } from '@/lib/review-request-defaults'
 
 export const dynamic = 'force-dynamic'
@@ -251,7 +252,7 @@ async function run(req: NextRequest) {
         if (channels.sms && contact && !smsTo && rr.conversation_id) {
           try {
             const { data: cv } = await db.from('conversations').select('*').eq('id', rr.conversation_id).eq('company_id', rr.company_id).maybeSingle()
-            const n: string | null = cv?.contact_id === contact.id ? cv.sms_number || null : null
+            const n: string | null = cv?.contact_id === contact.id ? await customerNumber(db, cv, contact) : null
             const websiteChat = !!cv?.visitor_id || ['widget', 'live_chat'].includes(String(cv?.channel || '').toLowerCase())
             if (n && !isMobileNumber(n)) noNumberWhy = 'the contact has no phone number and the conversation’s number isn’t a mobile'
             else if (n && ((websiteChat && cv.sms_enabled === false) || (await readSmsOptIn(db, { companyId: rr.company_id, conv: cv, phone: n })) === false)) noNumberWhy = 'the contact has no phone number and they didn’t opt in to texts on the website chat'

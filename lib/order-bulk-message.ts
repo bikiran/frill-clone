@@ -14,6 +14,7 @@
 
 import { deliverAutomatedMessage } from '@/lib/channel-fallback'
 import { resolveChannel, readSmsOptIn, smsConsentFor } from '@/lib/channel-choice-server'
+import { customerNumber } from '@/lib/chat-identity'
 import { statusMeta } from '@/lib/orders'
 import { SMS_MAX_CHARS } from '@/lib/sms-segments'
 
@@ -142,7 +143,7 @@ async function loadGroups(db: any, companyId: string, orderIds: string[], templa
       if (!g.phone) {
         const websiteChat = !!cv.visitor_id || ['widget', 'live_chat'].includes(String(cv.channel || '').toLowerCase())
         const noOptIn = websiteChat && !!cv.sms_number && cv.sms_enabled === false
-        const n: string | null = !noOptIn ? cv.sms_number || ct?.phone || null : null
+        const n: string | null = !noOptIn ? await customerNumber(db, cv, ct) : null
         if (n && (await smsConsentFor(db, companyId, n, g.contactId)) === 'ok'
           && (await readSmsOptIn(db, { companyId, conv: cv, contact: ct, phone: n })) !== false) g.phone = n
       }

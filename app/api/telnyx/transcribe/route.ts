@@ -8,6 +8,7 @@ import { ACTION_ITEMS_GUIDE, loadOpenTasks, openTasksForSummaryPrompt, refineAct
 import { callLanguageSettings, speechHints, isEnglish, hasNonLatinScript, looksRomanNepali, looksEnglish, languageName, hasRomanForm, summaryInstruction } from '@/lib/call-languages'
 import { transcribeGemini, audioMime, logGeminiUsage } from '@/lib/stt-gemini'
 import { translateTranscript } from '@/lib/call-translate'
+import { onlyTypedNumber } from '@/lib/contact-capture'
 
 // Speech recognition, the three-way transcript and the summary can together
 // take a while on a long call in another language.
@@ -370,9 +371,14 @@ ${summarySource.slice(0, 14000)}`
           const nameBlank = !ct.name || /^\+?\d[\d\s-]*$/.test(String(ct.name)) || String(ct.name).toLowerCase() === 'visitor' || String(ct.name).trim() === String(ct.email || '').trim()
           const addrLine = val(extractedContact.address)
           const patch: any = {}
+          // A call to or from a number typed in a website chat about this
+          // customer: whoever answers it may not be them (lib/typed-details).
+          const inChat = call.conversation_id || conversationId
+          const { data: cv } = inChat ? await db.from('conversations').select('visitor_id, created_at').eq('id', inChat).maybeSingle() : { data: null }
+          const typed = await onlyTypedNumber(db, call.company_id, cv, ct, call.direction === 'outbound' ? call.to_number : call.from_number)
           if (nameBlank && val(extractedContact.name)) patch.name = val(extractedContact.name)
-          if (!ct.email && val(extractedContact.email) && /@/.test(extractedContact.email)) patch.email = val(extractedContact.email)
-          if (!ct.address && addrLine) {
+          if (!typed && !ct.email && val(extractedContact.email) && /@/.test(extractedContact.email)) patch.email = val(extractedContact.email)
+          if (!typed && !ct.address && addrLine) {
             patch.address = addrLine
             if (val(extractedContact.city)) patch.city = val(extractedContact.city)
             if (val(extractedContact.state)) patch.state = val(extractedContact.state)

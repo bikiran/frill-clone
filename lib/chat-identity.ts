@@ -1,6 +1,6 @@
 import { fromElsewhere } from '@/lib/chat-visible'
 import { isWebsiteChat } from '@/lib/widget-access'
-import { findContactByPhone } from '@/lib/contact-capture'
+import { findContactByPhone, onlyTypedNumber } from '@/lib/contact-capture'
 
 /**
  * Who Colvy AI and the AI agents are talking to in a website chat.
@@ -37,6 +37,16 @@ export async function onlyTyped(db: any, conv: Conv | null | undefined, contact:
   if (digits(conv.sms_number) === digits(contact.phone)) return false
   // Their other mobile, if the team confirmed it (lib/same-customer).
   return (await findContactByPhone(db, conv.company_id, conv.sms_number || ''))?.id !== contact.id
+}
+
+/**
+ * The number for a text about the customer (their order, refund, delivery),
+ * from their conversation: the one it's on, unless a chat's visitor only typed
+ * it. Then the customer's saved mobile, or null.
+ */
+export async function customerNumber(db: any, conv: any, contact: any): Promise<string | null> {
+  const n = conv?.sms_number || null, saved = contact?.phone || null
+  return n && await onlyTypedNumber(db, conv.company_id, conv, contact, n) ? saved : n || saved
 }
 
 /** What the visitor typed when they opened the chat, from their latest message in it. */
