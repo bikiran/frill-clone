@@ -18,9 +18,16 @@
 //      none
 //   5. someone's Colvy app chat that was the merged-in conversation now reads
 //      and writes the open one, so their app keeps its history
+//
+// A website chat that's merged in keeps working for the visitor: their browser
+// still holds the old conversation, and lib/widget-access leads it to the open
+// one. The merge notes which messages were the chat's (a 'merged' timeline
+// event), so the visitor sees their chat and what's said from now on, not the
+// texts and emails that were already in the other conversation.
 
 import { lastTextedNumber } from '@/lib/reply-number'
 import { phoneKey } from '@/lib/phone'
+import { WIDGET_CHANNELS } from '@/lib/widget-access'
 
 export type MergeOutcome =
   | { ok: true; conversation: any; moved: number; followsLater: boolean }
@@ -49,21 +56,42 @@ export async function mergeConversations(db: any, o: { companyId: string; source
 
   const now = new Date().toISOString()
 
+  // The website chat's own messages (its latest 200), noted before they move.
+  let chatIds: string[] | null = null
+  if (WIDGET_CHANNELS.has(String(source.channel || '').toLowerCase()) && source.visitor_id) {
+    const { data } = await db.from('messages').select('id').eq('conversation_id', sourceId).order('created_at', { ascending: false }).limit(200)
+    chatIds = (data || []).map((m: any) => m.id)
+  }
+
   // 2. Its messages, then everything else that belongs to the conversation.
   const { data: moved, error: moveErr } = await db.from('messages').update({ conversation_id: targetId })
     .eq('conversation_id', sourceId).select('id')
   if (moveErr) return { ok: false, error: 'Couldn’t move the messages, so nothing was merged. Try again.', status: 500 }
-  for (const table of ['calls', 'conversation_events', 'conversation_tasks', 'orders']) {
+  for (const table of ['calls', 'conversation_events', 'conversation_tasks', 'orders', 'chat_interactions']) {
     try {
       const { error } = await db.from(table).update({ conversation_id: targetId }).eq('conversation_id', sourceId)
       if (error && !missingTable(error)) console.error(`[merge] moving ${table} failed`, error.message)
     } catch (e: any) { console.error(`[merge] moving ${table} failed`, e?.message || e) }
   }
 
-  // 3. The merged-in one is done, and later texts follow it to the open one.
+  if (chatIds) {
+    try {
+      const { error } = await db.from('conversation_events').insert({
+        conversation_id: targetId, company_id: companyId, event_type: 'merged', detail: 'Their website chat was merged into this conversation.',
+        metadata: { merged_from: sourceId, merged_at: now, chat_messages: chatIds },
+      })
+      if (error) console.error('[merge] noting the chat’s messages failed', error.message)
+    } catch {}
+  }
+
+  // 3. The merged-in one is done, and later messages follow it to the open one.
+  // A second older than the open one will be (step 4): with the same time, "the
+  // customer's latest conversation" could be this empty one.
+  const later = [source.last_message_at, target.last_message_at].filter(Boolean).sort().pop()
+  const older = later && later !== target.last_message_at ? { last_message_at: new Date(Date.parse(later) - 1000).toISOString() } : {}
   let followsLater = true
   let { error: markErr } = await db.from('conversations')
-    .update({ status: 'resolved', is_archived: true, merged_into: targetId, updated_at: now }).eq('id', sourceId)
+    .update({ status: 'resolved', is_archived: true, merged_into: targetId, ...older, updated_at: now }).eq('id', sourceId)
   if (markErr && missingMergedInto(markErr)) {
     followsLater = false
     ;({ error: markErr } = await db.from('conversations').update({ status: 'resolved', is_archived: true, updated_at: now }).eq('id', sourceId))
@@ -75,7 +103,6 @@ export async function mergeConversations(db: any, o: { companyId: string; source
 
   // 4. The open one: latest activity, the number to reply to, the contact.
   const patch: Record<string, any> = { updated_at: now }
-  const later = [source.last_message_at, target.last_message_at].filter(Boolean).sort().pop()
   if (later && later !== target.last_message_at) Object.assign(patch, { last_message: source.last_message, last_message_at: later })
   const replyTo = await lastTextedNumber(db, targetId)
   if (replyTo && phoneKey(replyTo) !== phoneKey(target.sms_number || '')) patch.sms_number = replyTo

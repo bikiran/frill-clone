@@ -61,11 +61,11 @@ export function pickPhoneMatch(
   return { contactId, orders: hits }
 }
 
-/** Follow merges (up to 3): the conversation a merged-away one was merged into. */
+/** Follow merges (up to 10): the conversation a merged-away one was merged into. */
 export async function followMerged(db: any, companyId: string, conv: any): Promise<any> {
   let c = conv
   const seen = new Set<string>()
-  for (let i = 0; i < 3 && c?.merged_into && !seen.has(c.merged_into); i++) {
+  for (let i = 0; i < 10 && c?.merged_into && !seen.has(c.merged_into); i++) {
     seen.add(c.id)
     try {
       const { data } = await db.from('conversations').select('*').eq('id', c.merged_into).eq('company_id', companyId).maybeSingle()
@@ -74,6 +74,15 @@ export async function followMerged(db: any, companyId: string, conv: any): Promi
     } catch { break }
   }
   return c
+}
+
+/**
+ * Where a customer's new message goes, given the conversation it was matched
+ * to: that one, or the one it was merged into. A merged conversation isn't in
+ * the inbox, so a message put there would never be seen.
+ */
+export async function liveConversation(db: any, companyId: string, conv: any): Promise<any> {
+  return conv?.merged_into ? followMerged(db, companyId, conv) : conv
 }
 
 /**

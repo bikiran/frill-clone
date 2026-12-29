@@ -1,4 +1,5 @@
 import { chatKeyFor } from '@/lib/widget-access'
+import { liveConversation } from '@/lib/same-customer'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { checkBurst, callerKey } from '@/lib/rate-limit'
@@ -120,6 +121,7 @@ export async function POST(req: NextRequest) {
     // ── Conversation: reuse, or create ──────────────────────────────────────
     let conv: any = null
     let reopened = false
+    let thread: string | null = null   // the conversation the team reads, when it isn't conv (merged)
 
     // Only a conversation THIS browser started is resumed. Matching on the
     // contact alone let anyone who typed a customer's email (or phone) open that
@@ -127,14 +129,20 @@ export async function POST(req: NextRequest) {
     // at their own number. Otherwise a new chat is opened on the same contact.
     if (contactId && visitorKey) {
       const { data: prior } = await db.from('conversations')
-        .select('id, status').eq('company_id', companyId).eq('contact_id', contactId).eq('visitor_id', visitorKey)
+        .select('*').eq('company_id', companyId).eq('contact_id', contactId).eq('visitor_id', visitorKey)
         .order('last_message_at', { ascending: false }).limit(1)
       if (prior?.[0]?.id) {
         const p = prior[0]
+        // Where the team reads it now, if this chat was merged. The visitor keeps
+        // their own chat id and key (lib/widget-access leads on from it), and that
+        // conversation keeps its own texting number.
+        const live = await liveConversation(db, companyId, p)
+        const merged = live.id !== p.id
+        thread = live.id
         const update: any = {
           status: 'open',
           is_unread: true,
-          sms_enabled: !!(phone && smsOptIn),
+          ...(merged ? {} : { sms_enabled: !!(phone && smsOptIn) }),
           page_url: page.url || null,
           page_title: page.title || null,
           last_message_at: new Date().toISOString(),
@@ -142,15 +150,15 @@ export async function POST(req: NextRequest) {
           // On the page right now: replies stay in the live chat.
           page_seen_at: new Date().toISOString(),
         }
-        if (phone) update.sms_number = phone
+        if (phone && !merged) update.sms_number = phone
         if (pageHistory.length) update.page_history = pageHistory
-        await db.from('conversations').update(update).eq('id', p.id)
+        await db.from('conversations').update(update).eq('id', live.id)
 
-        if (['closed', 'resolved'].includes((p.status || '').toLowerCase())) {
+        if (['closed', 'resolved'].includes((live.status || '').toLowerCase())) {
           reopened = true
           try {
             await db.from('conversation_events').insert({
-              conversation_id: p.id, company_id: companyId,
+              conversation_id: live.id, company_id: companyId,
               event_type: 'status', actor_name: name || 'Customer',
               detail: 'Customer started chatting again — reopened',
             })
@@ -169,15 +177,16 @@ export async function POST(req: NextRequest) {
     // fall back to that.
     if (!conv && !contactId && visitorKey) {
       const { data: prior } = await db.from('conversations')
-        .select('id, status').eq('company_id', companyId).eq('visitor_id', visitorKey)
+        .select('*').eq('company_id', companyId).eq('visitor_id', visitorKey)
         .order('last_message_at', { ascending: false }).limit(1)
       if (prior?.[0]?.id) {
+        thread = (await liveConversation(db, companyId, prior[0])).id
         await db.from('conversations').update({
           status: 'open', is_unread: true,
           page_url: page.url || null, page_title: page.title || null,
           last_message_at: new Date().toISOString(), updated_at: new Date().toISOString(),
           page_seen_at: new Date().toISOString(),
-        }).eq('id', prior[0].id)
+        }).eq('id', thread)
         conv = prior[0]
       }
     }
@@ -223,11 +232,11 @@ export async function POST(req: NextRequest) {
     // Only a click belonging to this company counts (lib/link-stitch.ts).
     const clickRef = clickRefFromVisit({ ref: b.clv, pageUrl: page.url, history: pageHistory })
     if (clickRef) {
-      await stitchLinkClick(db, { companyId, clickRef, contactId, conversationId: conv.id, contactIsNew: contactCreated })
+      await stitchLinkClick(db, { companyId, clickRef, contactId, conversationId: thread || conv.id, contactIsNew: contactCreated })
     }
     // Marketplace listings: a chat started on a listing's page is about that
     // listing (lib/listings-server.ts). Only this company's listings count.
-    await attachListingFromPage(db, { companyId, conversationId: conv.id, pageUrl: page.url, contactId })
+    await attachListingFromPage(db, { companyId, conversationId: thread || conv.id, pageUrl: page.url, contactId })
 
     return NextResponse.json({
       ok: true,

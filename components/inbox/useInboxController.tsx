@@ -2660,7 +2660,7 @@ export function useInboxController() {
       if (!res.ok || !r?.ok) { showToast('Could not merge: ' + (r?.error || 'try again')); return }
       setShowMergePicker(false)
       showToast(r.followsLater === false
-        ? 'Conversations merged. (Later texts from that number won’t follow it here until the database update V443 is run.)'
+        ? 'Conversations merged. (What they write next won’t follow it here until the database update V443 is run.)'
         : 'Conversations merged')
       setConversations(prev => prev.filter(c => c.id !== sourceId))
       await loadConversations()

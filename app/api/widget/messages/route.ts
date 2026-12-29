@@ -1,4 +1,4 @@
-import { visitorConversation } from '@/lib/widget-access'
+import { visitorConversation, visitorMessages } from '@/lib/widget-access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 
@@ -46,24 +46,11 @@ export async function GET(req: NextRequest) {
     const conv = await visitorConversation(req, db, companyId, conversationId)
     if (!conv) return NextResponse.json({ messages: [], error: 'not_your_chat' }, { status: 403 })
 
-    let q = db.from('messages')
-      .select('*')
-      .eq('conversation_id', conversationId)
-      .order('created_at', { ascending: true })
-      .limit(300)
-    if (since) q = q.gt('created_at', since)
-
-    const { data, error } = await q
-    if (error) {
-      console.error('[widget messages] query failed', error)
-      return NextResponse.json({ messages: [] }, { status: 500 })
-    }
-
-    // A visitor must never see staff-only notes.
-    const visible = (data || []).filter((m: any) =>
-      m.sender_type !== 'internal' && !m.is_internal && !m.internal)
-
-    return NextResponse.json({ messages: visible })
+    // Never staff-only notes; and in a conversation their chat was merged into,
+    // only the chat and what came after.
+    const messages = await visitorMessages(db, conv, since)
+    if (!messages) return NextResponse.json({ messages: [] }, { status: 500 })
+    return NextResponse.json({ messages })
   } catch (e: any) {
     console.error('[widget messages] failed', e)
     return NextResponse.json({ messages: [] }, { status: 500 })

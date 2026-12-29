@@ -8,6 +8,7 @@
 // `text`/`html` straight off the payload, found nothing, and stored customer
 // replies with an empty body in a brand-new conversation.
 
+import { liveConversation } from '@/lib/same-customer'
 import { uploadToR2, r2Configured } from '@/lib/r2'
 import { headerValue, parseMessageIds, idVariants, normSubject, authVerdict } from '@/lib/email-text'
 import { resendReceivingKey, receivingFailureOf, resendErrorOf, type ReceivingFailure } from '@/lib/resend-receiving'
@@ -111,6 +112,7 @@ function sameContact(conv: any, contactId?: string | null): boolean {
  *     conversations — an email we sent (messages.email_subject) or the thread's own.
  *     That is how a reply to an automated "Update on your order #124543" finds
  *     the order conversation even when the sent mail's Message-ID wasn't stored.
+ * A thread merged into another conversation gives that one.
  * null → the caller falls back / starts a new conversation.
  */
 export async function findEmailThread(db: any, o: {
@@ -128,14 +130,14 @@ export async function findEmailThread(db: any, o: {
         const { data: conv } = await db.from('conversations').select('*').eq('id', h.conversation_id).eq('company_id', o.companyId).maybeSingle()
         // Only onto the sender's own conversation: someone else quoting our
         // Message-ID (a forward, a spoof) gets a conversation of their own.
-        if (conv && sameContact(conv, o.contactId)) return { conv, via: 'message-id' }
+        if (conv && sameContact(conv, o.contactId)) return { conv: await liveConversation(db, o.companyId, conv), via: 'message-id' }
       }
     } catch { /* fall through */ }
     try {
       const { data: convs } = await db.from('conversations').select('*')
         .eq('company_id', o.companyId).in('email_message_id', ids).limit(5)
       const c = (convs || []).find((x: any) => x.id !== o.excludeConversationId && sameContact(x, o.contactId))
-      if (c) return { conv: c, via: 'message-id' }
+      if (c) return { conv: await liveConversation(db, o.companyId, c), via: 'message-id' }
     } catch { /* fall through */ }
   }
   const want = normSubject(o.subject)
@@ -147,7 +149,7 @@ export async function findEmailThread(db: any, o: {
       .order('last_message_at', { ascending: false }).limit(25)
     const list = ((convs || []) as any[]).filter(c => c.id !== o.excludeConversationId)
     const own = list.find(c => normSubject(c.email_subject) === want)
-    if (own) return { conv: own, via: 'subject' }
+    if (own) return { conv: await liveConversation(db, o.companyId, own), via: 'subject' }
     const convIds = list.map(c => c.id)
     if (convIds.length) {
       const { data: msgs } = await db.from('messages').select('conversation_id, email_subject, created_at')

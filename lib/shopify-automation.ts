@@ -5,7 +5,7 @@
 // webhook missed) — never on the bulk import, so connecting a store doesn't
 // message every customer about their past orders.
 
-import { recoverAbandonedCarts } from '@/lib/abandoned-carts'
+import { couldHaveBought, placedMs, recoverAbandonedCarts } from '@/lib/abandoned-carts'
 import { runOrderAutomation, type NormalOrder, type OrderStatusWord } from '@/lib/order-automation'
 import { shopifyTracking } from '@/lib/shopify-tracking'
 
@@ -65,21 +65,25 @@ export async function runShopifyOrderAutomations(db: any, companyId: string, ord
     await recoverAbandonedCarts(db, companyId, {
       id: n.externalId, number: n.number, total: n.total.toFixed(2),
       status: n.status === 'on-hold' ? 'on-hold' : n.status === 'completed' ? 'completed' : n.status === 'processing' ? 'processing' : n.status,
+      placed_at: n.createdAt,
       billing: { email: n.email, phone: n.phone },
     })
   } catch (e) { console.error('[shopify automation] cart recovery failed', e) }
 
-  // 2. Checkouts still held for this customer are done — they bought.
+  // 2. Checkouts still held for this customer are done — they bought. Not one
+  //    they started since: this may be an older order being updated.
   try {
     if (!['cancelled', 'failed', 'refunded'].includes(n.status)) {
       const tail = String(n.phone || '').replace(/\D/g, '').slice(-9)
-      if (n.email) await db.from('shopify_checkouts').update({ status: 'completed', completed_at: new Date().toISOString() }).eq('company_id', companyId).eq('status', 'open').eq('email', n.email)
-      if (tail.length >= 8) {
-        const { data: open } = await db.from('shopify_checkouts').select('token, phone').eq('company_id', companyId).eq('status', 'open').not('phone', 'is', null).limit(50)
-        for (const c of open || []) if (String(c.phone || '').replace(/\D/g, '').slice(-9) === tail) {
-          await db.from('shopify_checkouts').update({ status: 'completed', completed_at: new Date().toISOString() }).eq('company_id', companyId).eq('token', c.token)
-        }
-      }
+      const placed = placedMs({ placed_at: n.createdAt })
+      const held = () => db.from('shopify_checkouts').select('token, phone, checkout_updated_at, updated_at').eq('company_id', companyId).eq('status', 'open')
+      const [byEmail, byPhone] = await Promise.all([
+        n.email ? held().eq('email', n.email).limit(50) : { data: [] },
+        tail.length >= 8 ? held().not('phone', 'is', null).limit(50) : { data: [] },
+      ])
+      const theirs = [...(byEmail.data || []), ...(byPhone.data || []).filter((c: any) => String(c.phone || '').replace(/\D/g, '').slice(-9) === tail)]
+      const tokens = Array.from(new Set(theirs.filter((c: any) => couldHaveBought(placed, c.checkout_updated_at || c.updated_at)).map((c: any) => c.token)))
+      if (tokens.length) await db.from('shopify_checkouts').update({ status: 'completed', completed_at: new Date().toISOString() }).eq('company_id', companyId).eq('status', 'open').in('token', tokens)
     }
   } catch {}
 

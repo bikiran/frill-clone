@@ -239,10 +239,14 @@ export async function prextyOnlineOrder(db: any, companyId: string, body: any) {
 
   // The refunds Colvy already knows of, before the board takes the new ones.
   let knownRefunds: Set<string> | null = null
+  // When it was placed: Prexty's time, but never later than when Colvy first
+  // heard of it (a store's local time can come marked as UTC, hours ahead).
+  let placed = Math.min(Date.parse(n.createdAt || '') || Infinity, Date.now())
   try {
-    const { data: prev } = await db.from('orders').select('metadata')
+    const { data: prev } = await db.from('orders').select('metadata, created_at')
       .eq('company_id', companyId).eq('sales_channel', 'prexty').eq('external_order_id', n.externalId).maybeSingle()
     knownRefunds = new Set(((prev?.metadata?.prexty?.refunds || []) as any[]).map(r => String(r?.key || '')).filter(Boolean))
+    placed = Math.min(placed, Date.parse(prev?.created_at || '') || Infinity)
   } catch {}
 
   let orderId: string | null = null
@@ -254,6 +258,7 @@ export async function prextyOnlineOrder(db: any, companyId: string, body: any) {
       await recoverAbandonedCarts(db, companyId, {
         id: n.externalId, number: n.number, total: n.total.toFixed(2),
         status: n.status === 'on-hold' ? 'on-hold' : n.status === 'completed' ? 'completed' : 'processing',
+        placed_at: new Date(placed).toISOString(),
         billing: { email: n.email, phone: n.phone },
       })
     } catch (e: any) { console.error('[prexty order] cart recovery', e?.message || e) }

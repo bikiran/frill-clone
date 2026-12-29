@@ -1,3 +1,4 @@
+import { liveConversation } from '@/lib/same-customer'
 import { NextRequest, NextResponse, after } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
@@ -365,7 +366,7 @@ export async function POST(req: NextRequest) {
       const { data: recent } = await db.from('conversations').select('*')
         .eq('company_id', companyId).eq('contact_id', contact.id)
         .order('last_message_at', { ascending: false }).limit(1)
-      conv = recent?.[0] || null
+      conv = await liveConversation(db, companyId, recent?.[0] || null)
     }
     const isNewConv = !conv
     // Their mobile on the thread, so a text reply lands back in it.

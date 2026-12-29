@@ -181,9 +181,32 @@ export async function ingestAbandonedCart(db: any, companyId: string, norm: Retu
   return { ok: true, error: null as string | null, id: (saved?.id || null) as string | null, isNew, conversationId }
 }
 
+// ── Which carts an order can have bought ────────────────────────────────────
+// A cart left AFTER an order was placed isn't what that order bought. Stores
+// send an order again each time it changes (paid, dispatched, completed), days
+// later; without this, completing a 22 Dec order marked a cart left on 26 Dec
+// recovered, and nobody followed it up.
+//
+// A little after still counts: stores report a cart as abandoned once it's been
+// idle a while, so one bought on another device can arrive after the order.
+export const CART_GRACE_MS = 2 * 3600_000
+
+/** When an order was placed, in ms (NaN if it doesn't say). WooCommerce's *_gmt times carry no zone. */
+export function placedMs(order: any): number {
+  const at = String(order?.placed_at || order?.date_created_gmt || '').trim()
+  return Date.parse(/T[\d:.]+$/.test(at) ? `${at}Z` : at)
+}
+
+/** Could the order placed at `placed` be this cart, last touched at `cartAt`? Yes when either time isn't known. */
+export function couldHaveBought(placed: number, cartAt: unknown): boolean {
+  const cart = Date.parse(String(cartAt || ''))
+  return !Number.isFinite(placed) || !Number.isFinite(cart) || cart <= placed + CART_GRACE_MS
+}
+
 // ── Recover abandoned carts by email/phone ──────────────────────────────────
-// Takes a WooCommerce-shaped order ({ id, number, status, total, billing:
-// { email, phone } }); the Shopify path passes the same shape.
+// Takes a WooCommerce-shaped order ({ id, number, status, total, placed_at or
+// date_created_gmt, billing: { email, phone } }); the Shopify and Prexty paths
+// pass the same shape.
 //
 // The WordPress bridge only marks a cart recovered when the SAME browser
 // session converts. Customers routinely abandon on mobile and buy on desktop,
@@ -205,7 +228,7 @@ export async function recoverAbandonedCarts(db: any, companyId: string, order: a
     if (!email && !phone) return
 
     const { data: openCarts } = await db.from('abandoned_carts')
-      .select('id, email, phone, conversation_id')
+      .select('id, email, phone, conversation_id, created_at, updated_at')
       .eq('company_id', companyId)
       .eq('status', 'abandoned')
 
@@ -213,7 +236,9 @@ export async function recoverAbandonedCarts(db: any, companyId: string, order: a
     const wantEmail = email.toLowerCase()
     const wantPhone = norm(phone)
 
+    const placed = placedMs(order)
     const matches = (openCarts || []).filter((c: any) => {
+      if (!couldHaveBought(placed, c.updated_at || c.created_at)) return false
       const cEmail = (c.email || '').trim().toLowerCase()
       const cPhone = norm(c.phone || '')
       if (wantEmail && cEmail && cEmail === wantEmail) return true
@@ -236,11 +261,18 @@ export async function recoverAbandonedCarts(db: any, companyId: string, order: a
       const contactIds = (contacts || []).map((c: any) => c.id)
       if (contactIds.length) {
         const { data: cartConvs } = await db.from('conversations')
-          .select('id, subject, order_status, cart_status')
+          .select('id, subject, order_status, cart_status, created_at')
           .in('contact_id', contactIds)
           .ilike('subject', 'abandoned cart%')
+        // When each one's cart was last touched (else when the conversation began).
+        const cartAt = new Map<string, string>()
+        if (cartConvs?.length && Number.isFinite(placed)) {
+          const { data: theirs } = await db.from('abandoned_carts').select('conversation_id, created_at, updated_at').eq('company_id', companyId).in('conversation_id', cartConvs.map((c: any) => c.id))
+          for (const t of theirs || []) { const at = t.updated_at || t.created_at; if (at && !(String(cartAt.get(t.conversation_id) || '') > at)) cartAt.set(t.conversation_id, at) }
+        }
         for (const cc of cartConvs || []) {
           if (cc.cart_status === 'recovered') continue
+          if (!couldHaveBought(placed, cartAt.get(cc.id) || cc.created_at)) continue
           if (!matches.find((m: any) => m.conversation_id === cc.id)) {
             matches.push({ id: null, conversation_id: cc.id, _viaContact: true })
           }
