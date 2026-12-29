@@ -269,6 +269,7 @@ const SEARCH_EXTRAS: SearchItem[] = [
   { label: 'WooCommerce', href: '/admin/integrations/woocommerce', section: 'Integrations', keywords: 'store ecommerce wordpress orders' },
   { label: 'Stripe', href: '/admin/integrations/stripe', section: 'Integrations', keywords: 'payments card' },
   { label: 'Prexty', href: '/admin/integrations/prexty', section: 'Integrations', keywords: 'store orders' },
+  { label: 'Pixcast', href: '/admin/integrations?i=pixcast', section: 'Integrations', keywords: 'photos gallery images' },
   { label: 'Campaign templates', href: '/admin/campaigns/templates', section: 'Marketing', keywords: 'sms email template' },
   { label: 'Social categories', href: '/admin/social/categories', section: 'Marketing', keywords: 'comments tags' },
   { label: 'Import help articles', href: '/admin/help/import', section: 'Support', keywords: 'help centre import zendesk intercom' },

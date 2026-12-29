@@ -15,6 +15,7 @@ import dns from 'dns'
 import { after } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { INTEGRATIONS, eventLabel, normaliseEvents } from '@/lib/integrations-catalog'
+import { pixcastWorkspace } from '@/lib/pixcast'
 
 export type EventPayload = {
   /** One line, e.g. "New order #124362 · $89.95". */
@@ -425,6 +426,7 @@ export async function testConnection(integration: string, cfg: any): Promise<{ o
         const u = r.json?.user
         return r.ok && u?.id ? { ok: true, message: `Connected as ${u.name} (${u.role}).` } : { ok: false, message: apiError(r, 'Zendesk didn’t accept those details') }
       }
+      case 'pixcast': return { ok: true, message: `Connected to ${await pixcastWorkspace(cfg.api_key)}.` }
       case 'intercom': {
         if (!cfg.access_token) return { ok: false, message: 'Add your Intercom access token.' }
         const r = await http('https://api.intercom.io/me', { headers: icHeaders(cfg.access_token) })

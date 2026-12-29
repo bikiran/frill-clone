@@ -3466,8 +3466,8 @@ export function useInboxController() {
 
   // Stage the picked gallery media as preview cards above the composer instead of
   // sending straight away. Nothing is delivered until Send is pressed.
-  const stageSelectedMedia = () => {
-    const chosen = galleryItems.filter(it => gallerySelected.has(it.id))
+  // chosen: the photos picked on the Pixcast side, already copied into Colvy.
+  const stageGalleryItems = (chosen: any[]) => {
     if (chosen.length) {
       setStagedMedia(prev => {
         const have = new Set(prev.map((p: any) => p.id))
@@ -3477,6 +3477,7 @@ export function useInboxController() {
     setGallerySelected(new Set())
     setShowMediaPicker(false)
   }
+  const stageSelectedMedia = () => stageGalleryItems(galleryItems.filter(it => gallerySelected.has(it.id)))
 
   // Normalise a staged item (gallery pick or uploaded file/voice note) into a
   // message attachment.
@@ -7189,7 +7190,7 @@ export function useInboxController() {
     showProducts, showQuickMenu, showReactPicker, showRecordSale, showSchedule, showScheduleMsg,
     showSnooze, showStatusMenu, showTimeline, showToast, showTracking, smsCreditError,
     smsDestination, smsIncluded, inboxIncluded, smsOptOut, snoozeConv, snoozeConversation, stageQrMedia,
-    stageSelectedMedia, stagedExpiry, stagedMedia, startComposerResize, statusFilter, stopVoiceNote,
+    stageGalleryItems, stageSelectedMedia, stagedExpiry, stagedMedia, startComposerResize, statusFilter, stopVoiceNote,
     storyView, tabletContact, takeControl, tasks, teamMembers, templateVars, textareaRef,
     themeGradient, themeSolid, threadIndex, threadWin, threadWinRef, ticketDesc, ticketMode,
     ticketPriority, ticketSaving, ticketSubject, toLocalInput, toast, toggleBlockContact,

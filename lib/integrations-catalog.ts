@@ -20,6 +20,8 @@ export type Integration = {
   defaultEvents?: string[]
   /** What it does with an event, in one line. */
   action?: string
+  /** Colvy reads from it; nothing is sent to it, so it has no events to pick. Saving its details turns it on. */
+  readOnly?: boolean
   /** How to get the details it needs. */
   setup?: string[]
 }
@@ -280,6 +282,22 @@ export const INTEGRATIONS: Integration[] = [
     ],
     defaultEvents: ['ticket.created', 'form.submitted'],
     setup: ['In Zendesk Admin Center, open Apps and integrations → APIs → Zendesk API, enable token access and add a token.'],
+  },
+  {
+    id: 'pixcast',
+    name: 'Pixcast',
+    desc: 'Send photos you made in Pixcast’s photo editor to customers, straight from the inbox.',
+    color: '#22b8cf', bg: '#e6fafd', logo: '/logos/pixcast.png', category: 'Media',
+    action: 'Adds a Pixcast switch to Send from gallery in the inbox.',
+    readOnly: true,
+    fields: [
+      { key: 'api_key', label: 'Pixcast key', placeholder: 'pxc_…', type: 'password', secret: true },
+    ],
+    setup: [
+      'In Pixcast, open Connections as an owner or admin.',
+      'Under Colvy, create a key and copy it. It’s only shown once.',
+      'Paste it here and save. In a conversation, press the gallery button under the reply box and switch to Pixcast.',
+    ],
   },
   {
     id: 'webhook',

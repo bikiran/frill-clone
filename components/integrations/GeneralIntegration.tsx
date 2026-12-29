@@ -55,7 +55,7 @@ export default function GeneralIntegration({ id }: { id: string }) {
       setDeliveries(d.deliveries || [])
     } catch { setDeliveries([]) }
   }, [companyId, id])
-  useEffect(() => { loadDeliveries() }, [loadDeliveries])
+  useEffect(() => { if (!def.readOnly) loadDeliveries() }, [loadDeliveries, def.readOnly])
 
   const setField = (k: string, v: string) => { setConfig(c => ({ ...c, [k]: v })); setDirty(true) }
   const toggleEvent = (e: string) => { setEvents(list => list.includes(e) ? list.filter(x => x !== e) : [...list, e]); setDirty(true) }
@@ -78,7 +78,7 @@ export default function GeneralIntegration({ id }: { id: string }) {
       if (d.secrets) setSecrets(d.secrets)
       // Secrets now live on the server only — clear what was typed.
       setConfig(c => { const n = { ...c }; for (const f of def.fields || []) if (f.secret) delete n[f.key]; return n })
-      setNote({ tone: 'success', text: mode === 'toggle' ? (nextEnabled ? `${def.name} is on. Colvy will send the events you picked.` : `${def.name} is off.`) : 'Saved.' })
+      setNote({ tone: 'success', text: def.readOnly ? (nextEnabled ? `${def.name} is connected.` : `${def.name} is off.`) : mode === 'toggle' ? (nextEnabled ? `${def.name} is on. Colvy will send the events you picked.` : `${def.name} is off.`) : 'Saved.' })
       reload()
     } catch (e: any) { setNote({ tone: 'error', text: e?.message || 'Could not save the settings.' }) }
     setBusy('')
@@ -139,8 +139,8 @@ export default function GeneralIntegration({ id }: { id: string }) {
               ))}
             </div>
             <div className="flex gap-2 flex-wrap mt-5 pt-5 border-t" style={{ borderColor: 'var(--border)' }}>
-              <button type="button" onClick={() => save(enabled)} disabled={!!busy} {...btn('primary', 'md', 'flex-1 min-w-[120px]')}>
-                {busy === 'save' ? 'Saving…' : dirty ? 'Save changes' : 'Save'}
+              <button type="button" onClick={() => save(def.readOnly ? true : enabled)} disabled={!!busy} {...btn('primary', 'md', 'flex-1 min-w-[120px]')}>
+                {def.readOnly && !enabled ? (busy === 'save' ? 'Connecting…' : 'Connect') : busy === 'save' ? 'Saving…' : dirty ? 'Save changes' : 'Save'}
               </button>
               <button type="button" onClick={() => test('connection')} disabled={!!busy} {...btn('secondary')}>
                 <Icon name="check" size={14} /> {busy === 'test' ? 'Checking…' : 'Test connection'}
@@ -162,7 +162,7 @@ export default function GeneralIntegration({ id }: { id: string }) {
           )}
         </div>
 
-        <div className="space-y-5 min-w-0">
+        {!def.readOnly && <div className="space-y-5 min-w-0">
           <Card icon="bolt" title="When to send" sub={`${events.length} of ${allowed.reduce((n, g) => n + g.events.length, 0)} events selected`}
             right={dirty ? <button type="button" onClick={() => save(enabled)} disabled={!!busy} {...btn('primary', 'sm')}>{busy === 'save' ? 'Saving…' : 'Save'}</button> : undefined}>
             <div className="space-y-4">
@@ -234,7 +234,7 @@ export default function GeneralIntegration({ id }: { id: string }) {
               </ul>
             )}
           </Card>
-        </div>
+        </div>}
       </div>
     </IntegrationPage>
   )
