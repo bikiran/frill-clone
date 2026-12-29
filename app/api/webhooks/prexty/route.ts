@@ -2,7 +2,7 @@ import { NextRequest, NextResponse, after } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
 import { logWebhookEvent } from '@/lib/webhook-log'
-import { normalizePrextyCustomer } from '@/lib/prexty-service'
+import { prextyCustomer } from '@/lib/prexty-customer'
 import { emitIntegrationEvent } from '@/lib/integration-events'
 import { outletRouting, locationForOutlet, locationName } from '@/lib/prexty-outlets'
 import { recordPrextyReceipt } from '@/lib/pos-copies'
@@ -44,6 +44,10 @@ const admin = () => createClient(
 // because Prexty's exact webhook shape isn't fixed yet — every field Colvy needs
 // (order id/number, status, total, outlet, customer email/phone) is picked from
 // the common carriers.
+//
+// Customer details (events "customer.created" and "customer.updated",
+// lib/prexty-customer): the contact's name, email, phone, company and address
+// follow what is changed in Prexty.
 //
 // Text quote (event "quote.text", lib/prexty-quote): the customer is texted
 // Prexty's signed link to an open quote. Not kept as a receipt or a sale.
@@ -87,7 +91,8 @@ const num = (v: any): number | null => (v == null || v === '' || !Number.isFinit
 // there was nothing for Colvy to do with it (handled: false, and why) or Colvy
 // hit an error (logged). Prexty may read "ok: false" as a failed delivery and
 // send the sale again, and each retry can copy the sale into WooCommerce once
-// more. Only an unrecognised token or key is refused (401).
+// more. Only an unrecognised token or key is refused (401), and a customer's
+// details that couldn't be saved are asked for again (503, handleCustomerEvent).
 const money = (n: any) => `$${(Number(n) || 0).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
 async function resolveCompany(db: any, req: NextRequest): Promise<{ companyId: string; base: string } | null> {
@@ -107,58 +112,21 @@ async function resolveCompany(db: any, req: NextRequest): Promise<{ companyId: s
   return null
 }
 
-// customer.created / customer.updated → find-or-create the Colvy contact.
-// Existing contacts are enriched (gaps filled, Prexty id linked) but never
-// clobbered; a brand-new Prexty customer becomes a new contact.
+// customer.created / customer.updated → the Colvy contact (lib/prexty-customer).
+// Unlike a sale, sending one of these again can't copy anything, so when the
+// contact couldn't be saved Prexty is told (503) and tries again later.
 async function handleCustomerEvent(db: any, companyId: string, body: any) {
-  const c = normalizePrextyCustomer(body?.customer || body?.data || body)
-  const email = (c.email || '').toLowerCase() || null
-  const phone = c.mobile || null
-  const prextyId = c.id || null
-
-  await logWebhookEvent({ source: 'prexty', eventType: 'customer', companyId, payload: { prextyId, email, phone } })
-
-  if (!email && !phone) {
-    return NextResponse.json({ ok: true, handled: false, reason: 'Customer had no email or phone to match on' })
+  const id = Number(pick(body, 'customer.id', 'data.id', 'id')) || null
+  const changed = Array.isArray(body?.changed) ? body.changed : null
+  try {
+    const done = await prextyCustomer(db, companyId, body)
+    await logWebhookEvent({ source: 'prexty', eventType: 'customer', companyId, payload: { prextyId: id, changed } })
+    return NextResponse.json(done)
+  } catch (e: any) {
+    console.error('[prexty customer]', e?.message || e)
+    await logWebhookEvent({ source: 'prexty', eventType: 'customer', companyId, status: 'error', error: e?.message, payload: { prextyId: id, changed } })
+    return NextResponse.json({ ok: false, handled: false, reason: 'Could not save the contact just now' }, { status: 503 })
   }
-
-  let contact: any = null
-  if (email) {
-    const { data } = await db.from('contacts').select('*').eq('company_id', companyId).ilike('email', email).limit(1)
-    contact = data?.[0] || null
-  }
-  if (!contact && phone) {
-    const d9 = digits(phone).slice(-9)
-    if (d9) {
-      const { data } = await db.from('contacts').select('*').eq('company_id', companyId).limit(1000)
-      contact = (data || []).find((x: any) => x.phone && digits(x.phone).slice(-9) === d9) || null
-    }
-  }
-
-  if (contact) {
-    const upd: any = {}
-    if (prextyId && !contact.prexty_customer_id) upd.prexty_customer_id = prextyId
-    if (c.name && !contact.name) upd.name = c.name
-    if (email && !contact.email) upd.email = email
-    if (phone && !contact.phone) upd.phone = phone
-    if (c.city && !contact.suburb) upd.suburb = c.city
-    if (c.state && !contact.state) upd.state = c.state
-    if (c.postcode && !contact.postcode) upd.postcode = c.postcode
-    if (Object.keys(upd).length) await db.from('contacts').update(upd).eq('id', contact.id)
-    return NextResponse.json({ ok: true, contactId: contact.id, created: false, updated: Object.keys(upd) })
-  }
-
-  const { data: created } = await db.from('contacts').insert({
-    company_id: companyId,
-    name: c.name || email || phone || 'Prexty customer',
-    email, phone,
-    prexty_customer_id: prextyId,
-    suburb: c.city || null,
-    state: c.state || null,
-    postcode: c.postcode || null,
-    source: 'prexty',
-  }).select('id').maybeSingle()
-  return NextResponse.json({ ok: true, contactId: created?.id || null, created: true })
 }
 
 export async function POST(req: NextRequest) {
