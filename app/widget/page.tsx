@@ -13,6 +13,7 @@ import { widgetChannelName } from '@/lib/chat-broadcast'
 import ImageViewer from '@/components/ImageViewer'
 import { getRelativeTime } from '@/lib/time-utils'
 import WidgetBoost, { trackAnnouncementView } from '@/components/announcements/WidgetBoost'
+import { WidgetComposer, WidgetTabs, type WidgetTab } from '@/components/widget/WidgetBar'
 import { categoryOf } from '@/lib/announcements'
 import { type WidgetSize, isWidgetSize, postToHost, boardLinkFor } from '@/lib/widget-frame'
 import { publicBoardUrl } from '@/lib/board-url'
@@ -709,6 +710,34 @@ function WidgetContent() {
     setChatMessages2(prev => prev.map((m: any) => m.id === msg.id ? { ...m, reactions: updated } : m))
     setWidgetReactPicker(null)
     try { await fetch('/api/widget/update', { method: 'POST', headers: { 'Content-Type': 'application/json', ...chatHeaders() }, body: JSON.stringify({ companyId: company?.id, conversationId: chatConvId, messageId: msg.id, reactions: updated }) }) } catch {}
+  }
+
+  // Sent through the server so the messages table stays closed to direct
+  // writes, the conversation is checked against the company, and flooding is
+  // rate limited. Notifications, smart triggers, keyword replies, Colvy AI and
+  // the auto-reply run there too (/api/widget/message).
+  const sendChatMessage = async () => {
+    const content = chatInput.trim()
+    if (!content || !chatConvId || chatSending) return
+    setChatSending(true)
+    setChatInput('')
+    setChatMessages2(prev => [...prev, { sender_type: 'visitor', sender_name: chatName, content, created_at: new Date().toISOString() }])
+    try {
+      const res = await fetch('/api/widget/message', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...chatHeaders() },
+        body: JSON.stringify({
+          companyId: company?.id, conversationId: chatConvId,
+          content, senderName: chatName, senderEmail: chatEmail || null,
+          replyTo: widgetReplyTo?.id || null,
+        }),
+      })
+      setWidgetReplyTo(null)
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Message could not be sent')
+    } catch (err) {
+      console.error('Widget message send error:', err)
+      setChatCreateError('Message could not be sent. Please try again.')
+    }
+    setChatSending(false)
   }
 
   const uploadChatFile = async (file: File | undefined) => {
@@ -2232,98 +2261,11 @@ function WidgetContent() {
                     )
                   })}
                 </div>
-                {widgetReplyTo && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', background: '#f9f9f9', borderTop: '1px solid #f0f0f0', fontSize: 11, color: '#6b7280' }}>
-                    <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>↩ Replying: {widgetReplyTo.content?.slice(0, 40)}</span>
-                    <button type="button" onClick={() => setWidgetReplyTo(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9ca3af' }}>✕</button>
-                  </div>
-                )}
-                {/* Input */}
-                <div style={{ padding: '10px 12px', borderTop: '1px solid #f0f0f0' }}>
-                  <input ref={chatFileRef} type="file" accept="image/*,video/*,.pdf,.doc,.docx,.txt" style={{ display: 'none' }}
-                    onChange={e => { uploadChatFile(e.target.files?.[0]); e.target.value = '' }} />
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
-                    <textarea value={chatInput} onChange={e => setChatInput(e.target.value)}
-                      onKeyDown={async e => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault()
-                          if (!chatInput.trim() || !chatConvId || chatSending) return
-                          setChatSending(true)
-                          const content = chatInput.trim()
-                          setChatInput('')
-                          const newMsg = { sender_type: 'visitor', sender_name: chatName, content, created_at: new Date().toISOString() }
-                          setChatMessages2(prev => [...prev, newMsg])
-                          try {
-                            const _r = await fetch('/api/widget/message', {
-                              method: 'POST', headers: { 'Content-Type': 'application/json', ...chatHeaders() },
-                              body: JSON.stringify({
-                                companyId: company?.id, conversationId: chatConvId,
-                                content, senderName: chatName, senderEmail: chatEmail || null,
-                                replyTo: widgetReplyTo?.id || null,
-                              }),
-                            })
-                            const _d = await _r.json().catch(() => ({}))
-                            const msgErr = _r.ok ? null : new Error(_d.error || 'Message could not be sent')
-                            setWidgetReplyTo(null)
-                            // Notifications, smart triggers, keyword replies, Colvy AI and the auto-reply run on the server (/api/widget/message).
-                            // The conversation summary and reopen are handled by
-                            // /api/widget/message, which this send now uses.
-                          } catch (err) {
-                            console.error('Widget message send error:', err)
-                            setChatCreateError('Message could not be sent. Please try again.')
-                          }
-                          setChatSending(false)
-                        }
-                      }}
-                      placeholder="Type a message…" rows={2}
-                      style={{ flex: 1, padding: '9px 12px', borderRadius: 10, border: '1px solid #e5e5e5', fontSize: 14, resize: 'none', outline: 'none', fontFamily: 'inherit' }} />
-                    <button type="button"
-                      onClick={async () => {
-                        if (!chatInput.trim() || !chatConvId || chatSending) return
-                        setChatSending(true)
-                        const content = chatInput.trim()
-                        setChatInput('')
-                        setChatMessages2(prev => [...prev, { sender_type: 'visitor', sender_name: chatName, content, created_at: new Date().toISOString() }])
-                        try {
-                          // Sent through the server so the messages table stays
-                          // closed to direct writes, the conversation is checked
-                          // against the company, and flooding is rate limited.
-                          const sendRes = await fetch('/api/widget/message', {
-                            method: 'POST', headers: { 'Content-Type': 'application/json', ...chatHeaders() },
-                            body: JSON.stringify({
-                              companyId: company?.id, conversationId: chatConvId,
-                              content, senderName: chatName, senderEmail: chatEmail || null,
-                              replyTo: widgetReplyTo?.id || null,
-                            }),
-                          })
-                          const sendData = await sendRes.json().catch(() => ({}))
-                          const msgErr = sendRes.ok ? null : new Error(sendData.error || 'Message could not be sent')
-                          const _wr = widgetReplyTo; setWidgetReplyTo(null)
-                          // Notifications, smart triggers, keyword replies, Colvy AI and the auto-reply run on the server (/api/widget/message).
-                          if (msgErr) throw msgErr
-                        } catch (err) {
-                          console.error('Widget message send error:', err)
-                          setChatCreateError('Message could not be sent. Please try again.')
-                        }
-                        setChatSending(false)
-                      }}
-                      style={{ width: 38, height: 38, borderRadius: '50%', background: chatInput.trim() ? accentColor : '#e5e5e5', border: 'none', cursor: chatInput.trim() ? 'pointer' : 'default', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-                    </button>
-                  </div>
-                  {/* Toolbar below the text box — keeps the typing area roomy */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6, paddingLeft: 2 }}>
-                    <button type="button" onClick={() => chatFileRef.current?.click()} disabled={chatUploading || !chatConvId}
-                      title="Attach a photo, video or file"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: 'none', border: 'none', cursor: chatConvId ? 'pointer' : 'default', color: '#9ca3af', fontSize: 11.5, padding: 0 }}>
-                      {chatUploading ? (
-                        <span>{chatUploadPct !== null ? `Uploading… ${chatUploadPct}%` : 'Uploading…'}</span>
-                      ) : (
-                        <><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg> Attach</>
-                      )}
-                    </button>
-                  </div>
-                </div>
+                <input ref={chatFileRef} type="file" accept="image/*,video/*,.pdf,.doc,.docx,.txt" style={{ display: 'none' }}
+                  onChange={e => { uploadChatFile(e.target.files?.[0]); e.target.value = '' }} />
+                <WidgetComposer value={chatInput} onChange={setChatInput} onSend={sendChatMessage} onAttach={() => chatFileRef.current?.click()}
+                  ready={!!chatConvId} uploading={chatUploading} uploadPct={chatUploadPct}
+                  replyingTo={widgetReplyTo ? widgetReplyTo.content || '' : null} onCancelReply={() => setWidgetReplyTo(null)} accent={accentColor} />
               </div>
             )}
           </div>
@@ -2467,47 +2409,32 @@ function WidgetContent() {
       </div>
 
       {/* Footer nav */}
-      <div style={{ background: '#fff', display: 'flex', padding: '6px 8px 8px', flexShrink: 0, width: '100%', boxSizing: 'border-box', justifyContent: 'space-around', gap: 2 }}>
-        {(() => {
-          // Map settings labels → widget tab keys (Chat included, orderable).
-          const labelToKey: Record<string, string> = { 'Chat': 'chat', 'Feedback': 'feedback', 'Ideas': 'feedback', 'Roadmap': 'roadmap', 'Updates': 'updates', 'Knowledge Base': 'help', 'Help Centre': 'help', 'Help': 'help', 'Book': 'book', 'Bookings': 'book' }
-          const allKeys = ['feedback', 'roadmap', 'updates', 'help', 'book', 'chat'] as const
-          // Visibility from settings (default: all shown). Book only when the
-          // business has online booking services.
-          const visible = (k: string) => k === 'book' ? bookServices.length > 0 && widgetTabs?.book !== false : (!widgetTabs ? true : widgetTabs[k] !== false)
-          // Order from settings if provided (chat can be anywhere), else default.
-          let ordered: string[] = [...allKeys]
-          if (widgetTabs?.order && Array.isArray(widgetTabs.order)) {
-            const fromOrder = widgetTabs.order.map((l: string) => labelToKey[l]).filter(Boolean)
-            ordered = Array.from(new Set([...fromOrder, ...allKeys]))
-          }
-          const finalTabs = ordered.filter(visible)
-          return finalTabs.map(t => {
-          const isActive = tab === t
-          return (
-            <button key={t} onClick={() => { setTab(t as any); trackWidgetEvent(`view_${t}`) }}
-              style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, background: 'none', border: 'none', cursor: 'pointer', padding: '4px 0', borderRadius: 8, transition: 'background 0.15s', color: isActive ? accentColor : '#9ca3af' }}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill={isActive ? accentColor + '22' : 'none'} stroke={isActive ? accentColor : '#9ca3af'} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                {t === 'feedback' && <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>}
-                {t === 'roadmap' && <><path d="M22 12H18L15 21 9 3 6 12 2 12"/></>}
-                {t === 'updates' && <><path d="M22 2L11 13"/><path d="M22 2L15 22 11 13 2 9l20-7z"/></>}
-                {t === 'help' && <><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></>}
-                {t === 'chat' && <><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="8" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="12" y2="14"/></>}
-                {t === 'book' && <><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></>}
-              </svg>
-              <span style={{ fontSize: 10, fontWeight: isActive ? 700 : 500, textTransform: 'capitalize', lineHeight: 1 }}>
-                {({ feedback: termFor(terms, 'widget_feedback'), chat: termFor(terms, 'widget_chat'), roadmap: termFor(terms, 'nav_roadmap'), updates: termFor(terms, 'nav_updates'), help: termFor(terms, 'nav_help') } as Record<string, string>)[t] || t.charAt(0).toUpperCase() + t.slice(1)}
-              </span>
-            </button>
-          )
-        }) })()}
-      </div>
+      {(() => {
+        // Map settings labels → widget tab keys (Chat included, orderable).
+        const labelToKey: Record<string, string> = { 'Chat': 'chat', 'Feedback': 'feedback', 'Ideas': 'feedback', 'Roadmap': 'roadmap', 'Updates': 'updates', 'Knowledge Base': 'help', 'Help Centre': 'help', 'Help': 'help', 'Book': 'book', 'Bookings': 'book' }
+        const allKeys = ['feedback', 'roadmap', 'updates', 'help', 'book', 'chat'] as const
+        // Visibility from settings (default: all shown). Book only when the
+        // business has online booking services.
+        const visible = (k: string) => k === 'book' ? bookServices.length > 0 && widgetTabs?.book !== false : (!widgetTabs ? true : widgetTabs[k] !== false)
+        // Order from settings if provided (chat can be anywhere), else default.
+        let ordered: string[] = [...allKeys]
+        if (widgetTabs?.order && Array.isArray(widgetTabs.order)) {
+          const fromOrder = widgetTabs.order.map((l: string) => labelToKey[l]).filter(Boolean)
+          ordered = Array.from(new Set([...fromOrder, ...allKeys]))
+        }
+        const finalTabs = ordered.filter(visible)
+        const names: Record<string, string> = { feedback: termFor(terms, 'widget_feedback'), chat: termFor(terms, 'widget_chat'), roadmap: termFor(terms, 'nav_roadmap'), updates: termFor(terms, 'nav_updates'), help: termFor(terms, 'nav_help') }
+        return (
+          <WidgetTabs accent={accentColor} active={tab} onPick={t => { setTab(t as any); trackWidgetEvent(`view_${t}`) }}
+            tabs={finalTabs.map(t => ({ key: t as WidgetTab, label: names[t] || t.charAt(0).toUpperCase() + t.slice(1) }))} />
+        )
+      })()}
 
       {/* "Powered by Colvy" — at the very bottom, below the menu items. Hidden
           only when the plan entitles branding removal (server-gated in
           /api/widget-data, which sets company.hide_powered_by). */}
       {!company?.hide_powered_by && (
-      <div style={{ borderTop: '1px solid #f0f0f0', background: '#fff', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '5px 8px 7px', flexShrink: 0 }}>
+      <div style={{ background: '#fff', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '0 8px 9px', flexShrink: 0 }}>
         <a
           href={`https://colvy.com/?utm_source=${encodeURIComponent(slug)}&utm_medium=widget&utm_campaign=powered_by&utm_content=${encodeURIComponent(company?.name || slug)}`}
           target="_blank"
