@@ -108,12 +108,14 @@ function fakeDb(tables) {
 }
 const iso = (mins) => new Date(T0 + mins * MIN).toISOString()
 const CO = 'co-1'
+// A connected store. (Without a key it's a texting-only link, lib/prexty-texting-link: not a store.)
+const PREXTY = { company_id: CO, is_active: true, api_key: 'key-test' }
 const row = (id, mins, x = {}) => ({ company_id: CO, woo_order_id: id, total: 14.95, line_items: [leaf], billing: { email: '' }, customer_email: null, order_date: iso(mins), pos_source: null, pos_sale_id: null, pos_outlet: null, pos_location_id: null, detail: { created_via: 'rest-api' }, ...x })
 
 console.log('the database lookup')
 {
   const db = fakeDb({
-    prexty_integrations: [{ company_id: CO, is_active: true }],
+    prexty_integrations: [PREXTY],
     prexty_receipts: [{ company_id: CO, sale_no: 'R50806', prexty_order_id: '9001', total: 14.95, units: 1, sold_at: iso(0), outlet_name: 'Somerton', location_id: 'loc-somerton', status: 'completed' }],
     woocommerce_orders: [],
   })
@@ -123,7 +125,7 @@ console.log('the database lookup')
 }
 {
   const db = fakeDb({
-    prexty_integrations: [{ company_id: CO, is_active: true }],
+    prexty_integrations: [PREXTY],
     prexty_receipts: [{ company_id: CO, sale_no: 'R50806', prexty_order_id: '9001', total: 14.95, units: 1, sold_at: iso(0), outlet_name: 'Somerton', location_id: 'loc-somerton', status: 'completed' }],
     woocommerce_orders: [row(128880, 3, { pos_source: 'prexty', pos_sale_id: 'R50806', pos_outlet: 'Somerton', pos_location_id: 'loc-somerton', detail: { created_via: 'rest-api', pos_match: { by: 'receipt', inStore: true, saleId: 'R50806', copyOf: null } } })],
   })
@@ -131,11 +133,15 @@ console.log('the database lookup')
   ok(m?.by === 'copy' && m.saleId === 'R50806' && m.copyOf?.number === '128880' && m.locationId === 'loc-somerton', 'the second copy is a copy of #128880, in store at Somerton', m)
 }
 {
-  const db = fakeDb({ prexty_integrations: [{ company_id: CO, is_active: false }], prexty_receipts: [], woocommerce_orders: [] })
-  ok(await P.matchPosCopy(db, CO, guestOrder(128880, 3)) === null, 'Prexty disconnected: nothing happens')
+  // The same receipt as above, so only the connection decides.
+  const receipt = { company_id: CO, sale_no: 'R50806', prexty_order_id: '9001', total: 14.95, units: 1, sold_at: iso(0), outlet_name: 'Somerton', location_id: 'loc-somerton', status: 'completed' }
+  const matched = async (integration) => P.matchPosCopy(fakeDb({ prexty_integrations: [integration], prexty_receipts: [receipt], woocommerce_orders: [] }), CO, guestOrder(128880, 3))
+  ok((await matched(PREXTY))?.saleId === 'R50806', 'connected: it matches the receipt')
+  ok(await matched({ ...PREXTY, is_active: false }) === null, 'Prexty disconnected: nothing happens')
+  ok(await matched({ ...PREXTY, api_key: '' }) === null, 'a texting-only link (no key): nothing happens')
 }
 {
-  const db = fakeDb({ prexty_integrations: [{ company_id: CO, is_active: true }], prexty_receipts: [], woocommerce_orders: [] })
+  const db = fakeDb({ prexty_integrations: [PREXTY], prexty_receipts: [], woocommerce_orders: [] })
   ok(await P.matchPosCopy(db, CO, guestOrder(128880, 3, { meta_data: [{ key: '_prexty_source', value: 'pos' }] })) === null, 'a tagged order is handled the normal way')
   ok(await P.matchPosCopy(db, CO, guestOrder(128880, 3, { created_via: 'checkout', billing: { email: 'sam@example.com', address_1: '1 Example St' } })) === null, 'a website checkout order is never touched')
   ok(await P.matchPosCopy(db, CO, guestOrder(128880, 3, { created_via: 'store-api', billing: { email: 'sam@example.com' } })) === null, '…nor a block-checkout one')
@@ -144,7 +150,7 @@ console.log('the database lookup')
 {
   // No Prexty webhook: learn from the store's tagged orders, then catch the copies.
   const db = fakeDb({
-    prexty_integrations: [{ company_id: CO, is_active: true }],
+    prexty_integrations: [PREXTY],
     prexty_receipts: [],
     woocommerce_orders: [row(127000, -600, { pos_source: 'prexty', pos_sale_id: 'R49000', detail: { created_via: 'rest-api' }, total: 31.84, line_items: [{ sku: 'X', quantity: 2 }] })],
   })
@@ -205,14 +211,14 @@ console.log('never an "Online order" when it came from Prexty')
   ok(!P.isEligible(walkIn(1, 0, { created_via: 'checkout' })), 'the same through the website checkout: an online order, not checked')
   ok(P.buyerKey(walkIn(1, 0)) === 'e:walkin@shop.example' && P.buyerKey(guestOrder(1, 0, { customer_id: 77 })) === 'c:77' && P.buyerKey(guestOrder(1, 0)) === 'guest', 'buyer: email, else phone, else account, else guest')
   const db = fakeDb({
-    prexty_integrations: [{ company_id: CO, is_active: true }], prexty_receipts: [],
+    prexty_integrations: [PREXTY], prexty_receipts: [],
     woocommerce_orders: [row(127000, -600, { pos_source: 'prexty', pos_sale_id: 'R49000', detail: { created_via: 'rest-api' } })],
   })
   m = await P.matchPosCopy(db, CO, walkIn(128912, 3))
   ok(m?.by === 'likely' && m.inStore, 'it is an in-store sale (made the way this store’s Prexty orders are)', m)
   db.from('woocommerce_orders') // keep the fake honest
   const saved = { ...row(128912, 3), woo_customer_id: 77, billing: { first_name: 'Customer', email: 'walkin@shop.example' }, customer_email: 'walkin@shop.example', pos_source: 'prexty', detail: { created_via: 'rest-api', pos_match: { by: 'likely', inStore: true, saleId: null, copyOf: null } } }
-  const db2 = fakeDb({ prexty_integrations: [{ company_id: CO, is_active: true }], prexty_receipts: [], woocommerce_orders: [saved] })
+  const db2 = fakeDb({ prexty_integrations: [PREXTY], prexty_receipts: [], woocommerce_orders: [saved] })
   m = await P.matchPosCopy(db2, CO, walkIn(128913, 4))
   ok(m?.by === 'copy' && m.inStore && m.copyOf?.number === '128912', 'the same sale again a minute later, same walk-in account: a copy', m)
   m = await P.matchPosCopy(db2, CO, walkIn(128914, 4, { billing: { first_name: 'Robin', email: 'robin@example.com' } }))
@@ -226,7 +232,7 @@ console.log('never an "Online order" when it came from Prexty')
     { ...row(128895, 2), customer_email: 'sam@example.com', billing: { email: 'sam@example.com' }, detail: { created_via: 'checkout' } },
     { ...row(128896, 2.5), customer_email: 'jo@example.com', billing: { email: 'jo@example.com' }, attribution: 'chat_order', detail: { created_via: 'rest-api' } },
   ].map(r => ({ ...r, order_date: new Date(Date.now() - 30 * MIN + (r.woo_order_id - 128893) * MIN).toISOString() }))
-  const db = fakeDb({ prexty_integrations: [{ company_id: CO, is_active: true }], prexty_receipts: [], woocommerce_orders: rows.map(r => ({ ...r })) })
+  const db = fakeDb({ prexty_integrations: [PREXTY], prexty_receipts: [], woocommerce_orders: rows.map(r => ({ ...r })) })
   const n = await P.rematchRecent(db, CO, rows)
   const by = id => rows.find(r => r.woo_order_id === id)
   ok(n === 2, 'two of today’s orders put right', n)
