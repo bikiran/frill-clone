@@ -3466,7 +3466,7 @@ export function useInboxController() {
 
   // Stage the picked gallery media as preview cards above the composer instead of
   // sending straight away. Nothing is delivered until Send is pressed.
-  // chosen: the photos picked on the Pixcast side, already copied into Colvy.
+  // chosen: what was picked on the Pixcast side, already copied into Colvy.
   const stageGalleryItems = (chosen: any[]) => {
     if (chosen.length) {
       setStagedMedia(prev => {
@@ -3483,7 +3483,7 @@ export function useInboxController() {
   // message attachment.
   const stagedToAttachment = (m: any) => m._attachment || {
     url: m.url, name: m.title || 'media',
-    type: m.kind === 'video' ? 'video/mp4' : m.kind === 'audio' ? 'audio/webm' : 'image/jpeg',
+    type: m.type || (m.kind === 'video' ? 'video/mp4' : m.kind === 'audio' ? 'audio/webm' : 'image/jpeg'),
     kind: m.kind,
     ...(m.thumbnail_url ? { thumbUrl: m.thumbnail_url } : {}),
   }
@@ -3570,12 +3570,12 @@ export function useInboxController() {
     if (sendingMediaRef.current) return
     sendingMediaRef.current = true
     const me = myName
-    // A WhatsApp thread gets the photo or video itself on WhatsApp, not a texted link.
-    const onWhatsApp = activeChannel === 'whatsapp'
+    // On WhatsApp the customer gets the photo or video itself, not a texted link.
+    const onWhatsApp = composeChannel() === 'whatsapp'
     const smsNumber = onWhatsApp ? null : smsDestination()
     try {
       for (const item of chosen) {
-        const attachment: any = { url: item.url, name: item.title || 'media', type: item.kind === 'video' ? 'video/mp4' : 'image/jpeg', kind: item.kind, from_gallery: true }
+        const attachment: any = { url: item.url, name: item.title || 'media', type: stagedToAttachment(item).type, kind: item.kind, from_gallery: true }
 
         // Always deliver media over SMS as a branded /m/ viewer LINK, never a raw
         // MMS attachment — Australian numbers (and Telnyx) don't carry MMS, so an
@@ -5812,11 +5812,16 @@ export function useInboxController() {
     // Deliver any attached-but-unsent gallery media first (internal notes never
     // carry customer-facing media). If there's no accompanying text, we're done.
     if (!internalMode && stagedMedia.length > 0) {
-      // Gallery-picked items deliver per-item (SMS + chat, per-item expiry);
-      // uploaded files deliver as a batch through the richer path (SMS/Meta/
-      // email, one gallery link). Split them and handle each.
-      const galleryItems = stagedMedia.filter((m: any) => !m._upload)
-      const uploadItems = stagedMedia.filter((m: any) => m._upload)
+      // Gallery-picked items deliver per-item (SMS, WhatsApp or chat, per-item
+      // expiry); uploaded files deliver as a batch through the richer path (SMS/
+      // Meta/email, one gallery link). On Messenger, Instagram and email gallery
+      // picks take that path too: the per-item one can't reach those, so they were
+      // saved here (or texted) and never arrived. Everything goes the way the
+      // composer says it's sending, like the words do.
+      const ch = composeChannel()
+      const together = ['instagram', 'facebook', 'email'].includes(ch)
+      const galleryItems = stagedMedia.filter((m: any) => !m._upload && !together)
+      const uploadItems = stagedMedia.filter((m: any) => m._upload || together)
       const galleryToSend = galleryItems.map((it: any) => ({
         ...it,
         _expiresAt: it._fromGallery ? null : resolveExpiry(stagedExpiry[it.id]),
@@ -5824,14 +5829,14 @@ export function useInboxController() {
       }))
       // The uploaded batch shares one link, so use the earliest chosen expiry.
       const upExpiry = uploadItems
-        .map((m: any) => resolveExpiry(stagedExpiry[m.id]))
+        .map((m: any) => (m._fromGallery ? null : resolveExpiry(stagedExpiry[m.id])))
         .filter(Boolean)
         .sort()[0] || null
       setStagedMedia([]); setStagedExpiry({}); setExpiryDeleteMode(false)
       if (galleryToSend.length) await deliverMedia(galleryToSend)
       if (uploadItems.length) {
-        await deliverUploadedAttachments(uploadItems.map((u: any) => u._attachment), {
-          convId: selected.id, smsNumber: smsDestination(), metaCh: activeChannel, me: senderName,
+        await deliverUploadedAttachments(uploadItems.map(stagedToAttachment), {
+          convId: selected.id, smsNumber: smsDestination(), metaCh: ch, me: senderName,
           expiresAt: upExpiry, expiryMode: expiryDeleteMode ? 'delete' : 'access',
         })
       }

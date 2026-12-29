@@ -286,7 +286,7 @@ export const INTEGRATIONS: Integration[] = [
   {
     id: 'pixcast',
     name: 'Pixcast',
-    desc: 'Send photos you made in Pixcast’s photo editor to customers, straight from the inbox.',
+    desc: 'Send photos and videos from Pixcast to customers, straight from the inbox.',
     color: '#22b8cf', bg: '#e6fafd', logo: '/logos/pixcast.png', category: 'Media',
     action: 'Adds a Pixcast switch to Send from gallery in the inbox.',
     readOnly: true,
