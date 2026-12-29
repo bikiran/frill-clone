@@ -5,6 +5,7 @@ import { formsDb } from '@/lib/forms-server'
 import { quietVerdict } from '@/lib/conversation-protection'
 import { planAllows } from '@/lib/plan-gate'
 import { isLiveOnPage } from '@/lib/channel-choice'
+import { greetingName } from '@/lib/claim-form'
 
 function admin() {
   return createClient(
@@ -30,7 +31,8 @@ export async function POST(req: NextRequest) {
     // Only our own server (widget messages, inbound SMS) calls this, with the
     // internal header: it posts into a customer's thread.
     if (!isInternalCall(req)) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
-    const { conversationId, text } = await req.json()
+    // name: what the visitor calls themselves in the chat.
+    const { conversationId, text, name } = await req.json()
     if (!conversationId || !text) return NextResponse.json({ ok: true, skipped: 'missing' })
 
     const lower = String(text).toLowerCase()
@@ -93,10 +95,13 @@ export async function POST(req: NextRequest) {
     // Compose the offer. For a form-based action we send the form; for DOA/return
     // we post an offer message + a system flag the widget renders as a button.
     const businessName = company?.name || 'us'
-    const firstName = contact?.name ? contact.name.split(' ')[0] : 'there'
+    // Nothing from the saved contact goes into it: the chat is linked to the
+    // contact whose email or mobile was typed, which can be someone else's
+    // (lib/claim-form).
+    const firstName = greetingName(name)
     const template = actions.claim_auto_offer?.message
       || `Hi {name}, it looks like you may have an issue with an order. Would you like to start a claim? We can pre-fill most of the details for you — you'll just need to check they're correct. 📋`
-    const offerText = template.replace(/\{name\}/g, firstName).replace(/\{business\}/g, businessName)
+    const offerText = template.replace(/\{name\}/g, () => firstName).replace(/\{business\}/g, () => businessName)
 
     // If the enabled action is linked to a form, attach it so the widget renders it.
     let payload: any = { kind: 'claim_offer', action: claimKey }
@@ -107,12 +112,7 @@ export async function POST(req: NextRequest) {
       const { data: form } = await formsDb().from('forms').select('id, title, questions')
         .eq('id', actions[claimKey].form_id).eq('company_id', conv.company_id).maybeSingle()
       if (form) {
-        payload = { kind: 'form', ref_id: form.id, title: form.title || 'Claim form', options: form.questions || null, prefill: {
-          first_name: contact?.name?.split(' ')[0] || '',
-          last_name: contact?.name?.split(' ').slice(1).join(' ') || '',
-          email: email || '',
-          phone: phone || '',
-        } }
+        payload = { kind: 'form', ref_id: form.id, title: form.title || 'Claim form', options: form.questions || null, prefill: true }
       }
     }
 

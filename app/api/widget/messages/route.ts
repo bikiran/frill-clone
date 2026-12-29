@@ -1,4 +1,5 @@
 import { visitorConversation, visitorMessages } from '@/lib/widget-access'
+import { withoutSavedDetails } from '@/lib/claim-form'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 
@@ -50,7 +51,7 @@ export async function GET(req: NextRequest) {
     // only the chat and what came after.
     const messages = await visitorMessages(db, conv, since)
     if (!messages) return NextResponse.json({ messages: [] }, { status: 500 })
-    return NextResponse.json({ messages })
+    return NextResponse.json({ messages: messages.map(withoutSavedDetails) })
   } catch (e: any) {
     console.error('[widget messages] failed', e)
     return NextResponse.json({ messages: [] }, { status: 500 })
