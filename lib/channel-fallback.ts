@@ -1,18 +1,16 @@
 import { createClient } from '@supabase/supabase-js'
 import { internalHeaders } from '@/lib/internal-call'
-import { isLiveOnPage } from '@/lib/channel-choice'
 
 /**
  * Deciding HOW to deliver an automated message.
  *
- * Writing to the conversation thread is not delivery. If the customer isn't
- * sitting on the site with the chat widget open, a thread message is something
- * they may never see — order confirmations were effectively vanishing for
- * anyone who had closed the tab.
+ * Writing to the conversation thread is not delivery: it's the history, and the
+ * website chat doesn't show these (lib/chat-visible aboutCustomer). Not even
+ * when the chat page is open: whoever opened it only typed this customer's
+ * email or mobile. That used to count as delivered, so a stranger read the
+ * update and the customer was never sent it.
  *
- * So: always record the message in the thread (it's the history), then check
- * whether they're actually watching. If they're not, push it out over a channel
- * that reaches them — SMS first, then email.
+ * So: record the message in the thread, then send it by SMS or email.
  */
 
 const admin = () => createClient(
@@ -21,35 +19,8 @@ const admin = () => createClient(
   { auth: { autoRefreshToken: false, persistSession: false } }
 )
 
-// How recently the widget must have checked in for the customer to count as
-// "watching": LIVE_ON_PAGE_MS (2 minutes), the same window the inbox and the
-// channel rule use. The widget heartbeats every 60s while the page is open,
-// so one missed beat doesn't make them look gone.
-
-/**
- * Is the customer live on the chat widget right now?
- *
- * Uses conversations.page_seen_at, which ONLY the widget writes. last_message_at
- * is not usable here — agents update it, so an agent replying would make the
- * customer look present and suppress the SMS that should have been sent.
- */
-export async function isCustomerOnLiveChat(conversationId: string, db?: any): Promise<boolean> {
-  const client = db || admin()
-  try {
-    const { data } = await client.from('conversations')
-      .select('page_seen_at').eq('id', conversationId).maybeSingle()
-    return isLiveOnPage(data?.page_seen_at)
-  } catch {
-    // If presence can't be determined, assume they're NOT watching. Sending a
-    // duplicate SMS is a far smaller failure than an order confirmation nobody
-    // ever receives.
-    return false
-  }
-}
-
 export interface FallbackResult {
-  onLiveChat: boolean
-  channel: 'live_chat' | 'sms' | 'email' | 'none'
+  channel: 'sms' | 'email' | 'none'
   sent: boolean
   error?: string
   /** Why this channel was tried first, in plain English (the 'auto' rule). */
@@ -60,13 +31,7 @@ export interface FallbackResult {
   optedOut?: boolean
 }
 
-/**
- * Send an automated message over whatever channel will actually reach them.
- *
- * @param force  Send by SMS/email even if they are on live chat (the old
- *               "also send SMS" behaviour, kept for confirmations a customer
- *               should have a copy of regardless).
- */
+/** Send an automated message over whatever channel will actually reach them. */
 export async function deliverAutomatedMessage(params: {
   companyId: string
   conversationId: string
@@ -76,8 +41,7 @@ export async function deliverAutomatedMessage(params: {
   senderName?: string | null
   subject?: string
   origin: string
-  force?: boolean
-  // Which channel to try first when the customer isn't on live chat. Defaults to
+  // Which channel to try first. Defaults to
   // SMS (highest read rate). Set 'email' for a conversation that isn't an SMS
   // thread — e.g. an order/website/email enquiry — so an order confirmation goes
   // out on the channel the customer is actually known on, not to a billing phone
@@ -101,7 +65,7 @@ export async function deliverAutomatedMessage(params: {
   sendingHours?: boolean
   db?: any
 }): Promise<FallbackResult> {
-  const { companyId, conversationId, text, phone, email, senderName, subject, origin, force, channelSetting, threadMessageId, newCustomerDefault, sendingHours, db } = params
+  const { companyId, conversationId, text, phone, email, senderName, subject, origin, channelSetting, threadMessageId, newCustomerDefault, sendingHours, db } = params
   let preferChannel = params.preferChannel
   let reason: string | undefined
   // false when the shared rule says this customer can't be texted (landline,
@@ -109,14 +73,6 @@ export async function deliverAutomatedMessage(params: {
   let smsAllowed = true
   // An explicit channel was asked for, but they didn't opt in to texts.
   let noOptIn = false
-
-  const onLiveChat = await isCustomerOnLiveChat(conversationId, db)
-
-  // They're watching the widget and this isn't a forced copy — the thread
-  // message they can already see is enough.
-  if (onLiveChat && !force) {
-    return { onLiveChat: true, channel: 'live_chat', sent: true }
-  }
 
   if (preferChannel === 'auto' || (channelSetting && channelSetting !== 'auto')) {
     try {
@@ -158,8 +114,8 @@ export async function deliverAutomatedMessage(params: {
             company_id: companyId, conversation_id: conversationId, message: text,
             scheduled_for: at.toISOString(), channel: 'sms_auto', status: 'pending', type: 'message',
           })
-          if (!error) return { onLiveChat, channel: 'sms', sent: false, reason: `Outside sending hours: the text is queued for ${at.toISOString()}.`, deferredUntil: at.toISOString() }
-          return { onLiveChat, channel: 'none', sent: false, error: 'Outside sending hours (9am–8pm) and the text couldn’t be queued.' }
+          if (!error) return { channel: 'sms', sent: false, reason: `Outside sending hours: the text is queued for ${at.toISOString()}.`, deferredUntil: at.toISOString() }
+          return { channel: 'none', sent: false, error: 'Outside sending hours (9am–8pm) and the text couldn’t be queued.' }
         }
       }
     } catch { /* hours unknown: carry on */ }
@@ -179,7 +135,7 @@ export async function deliverAutomatedMessage(params: {
           ...(threadMessageId ? { threadMessageId } : {}),
         }),
       })
-      if (res.ok) return { onLiveChat, channel: 'email', sent: true, ...(reason ? { reason } : {}) }
+      if (res.ok) return { channel: 'email', sent: true, ...(reason ? { reason } : {}) }
     } catch { /* fall through */ }
     return null
   }
@@ -208,7 +164,7 @@ export async function deliverAutomatedMessage(params: {
           skipChatMessage: true,
         }),
       })
-      if (res.ok) return { onLiveChat, channel: 'sms', sent: true, ...(reason ? { reason } : {}) }
+      if (res.ok) return { channel: 'sms', sent: true, ...(reason ? { reason } : {}) }
       const d = await res.json().catch(() => ({}))
       optedOut = !!d?.optedOut
       smsError = d?.error || `The text didn’t send (${res.status}).`
@@ -226,7 +182,6 @@ export async function deliverAutomatedMessage(params: {
     : outsideHours ? 'it’s outside sending hours (9am–8pm)' : 'the text didn’t send'
   const notEmailed = email ? 'the email didn’t send (is a mailbox connected under Integrations → Email?)' : 'no email on file'
   return {
-    onLiveChat,
     channel: 'none',
     sent: false,
     error: smsError
@@ -246,4 +201,18 @@ export function nextSendingTime(from: Date, tz: string, within: (d: Date, tz: st
     t.setTime(t.getTime() + 600_000)
   }
   return new Date(from.getTime() + 12 * 3600_000)
+}
+
+/** Notes on the message's row in the thread how it went: the channel, held for sending hours, or not sent. */
+export async function recordDelivery(db: any, messageId: string | null | undefined, d: FallbackResult): Promise<void> {
+  if (!messageId) return
+  const held = !d.sent && !!d.deferredUntil
+  try {
+    // 'sms' / 'email' only when it went, or a text is held.
+    if (d.channel !== 'none' && (d.sent || held)) await db.from('messages').update({ delivery_channel: d.channel }).eq('id', messageId)
+    if (d.sent) return
+    // Merged: other features read the row's metadata (order_automation's hourly limit).
+    const { data: row } = await db.from('messages').select('metadata').eq('id', messageId).maybeSingle()
+    if (row) await db.from('messages').update({ metadata: { ...(row.metadata || {}), ...(held ? { deferred_until: d.deferredUntil } : { delivery_failed: true, delivery_error: d.error || null }) } }).eq('id', messageId)
+  } catch {}
 }

@@ -275,7 +275,7 @@ export async function sendBulkMessage(db: any, o: {
       // Too long for a text: by email (reachFor only lets this through when they have one).
       channelSetting: text.length > SMS_MAX_CHARS ? 'email' : o.channel && o.channel !== 'auto' ? o.channel : null,
       newCustomerDefault: 'email', sendingHours: true, db,
-    }).catch((e: any) => ({ onLiveChat: false, channel: 'none' as const, sent: false, error: e?.message || 'It didn’t send.' }))
+    }).catch((e: any) => ({ channel: 'none' as const, sent: false, error: e?.message || 'It didn’t send.' }))
     const held = !sent.sent && !!(sent as any).deferredUntil
     const failed = !sent.sent && !held
     // A text held for the morning goes to the thread's number (lib/scheduled-send),
@@ -299,7 +299,7 @@ export async function sendBulkMessage(db: any, o: {
       else await db.from('messages').insert({ conversation_id: convId, company_id: o.companyId, sender_type: 'agent', message_type: 'text', is_read: true, ...row })
       await db.from('conversations').update({ last_message: text.slice(0, 200), last_message_at: new Date().toISOString() }).eq('id', convId)
     } catch {}
-    const how = sent.channel === 'email' ? 'by email' : sent.channel === 'sms' ? 'by text' : sent.channel === 'live_chat' ? 'in the website chat' : ''
+    const how = sent.channel === 'email' ? 'by email' : sent.channel === 'sms' ? 'by text' : ''
     const detail = failed ? `Message not sent to the customer${sent.error ? ` · ${sent.error}` : ''}`
       : held ? 'Message to the customer held until sending hours (9am–8pm)' : `Message sent to the customer ${how}`.trim()
     try {

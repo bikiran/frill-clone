@@ -15,7 +15,7 @@ import type { ActionContext, ActionDef, ActionResult, JsonSchema, PolicyLimits }
 import { AUTO_TOPICS } from './pilot'
 import { serviceWindow } from '@/lib/whatsapp-core'
 import { answerableFrom } from '@/lib/widget-access'
-import { teamNote } from '@/lib/chat-visible'
+import { aboutCustomer } from '@/lib/chat-visible'
 import { findCustomerOrders, checkOrderStatus } from './order-actions'
 import { getBusinessHours } from './business-actions'
 import { getReview, replyToReviewAction } from './review-actions'
@@ -72,8 +72,8 @@ const getConversation: ActionDef = {
     // In a website chat, not the texts and emails on the same conversation:
     // whoever is in the chat may not be who sent them (lib/chat-visible).
     const all = (msgs || []).reverse().filter((m: any) => !m.is_internal)
-    // Nor, for someone who only typed the customer's details and now texts, the team's notes on that customer.
-    const readable = (await answerableFrom<any>(ctx.db, conv, all, all.length > 0 && (msgs || []).length === limit)).filter((m: any) => !ctx.visitor || !teamNote(m))
+    // Nor, for someone who only typed the customer's details and now texts, what Colvy posted about that customer.
+    const readable = (await answerableFrom<any>(ctx.db, conv, all, all.length > 0 && (msgs || []).length === limit)).filter((m: any) => !ctx.visitor || !aboutCustomer(m))
     const messages = readable.map((m: any) => ({
       from: m.sender_type === 'visitor' ? 'customer' : m.sender_type === 'agent' ? (m.is_ai ? 'ai' : 'staff') : 'system',
       text: String(m.content || '').slice(0, 1500), at: m.created_at,

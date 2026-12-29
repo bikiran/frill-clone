@@ -180,7 +180,7 @@ console.log('What already worked is unchanged')
 {
   const sms = await deliver({ channel: 'sms', sms_number: MOBILE }, 'sms')
   ok(sms.r.ok && sms.calls.length === 1 && sms.calls[0].path === SMS
-    && JSON.stringify(sms.calls[0].body) === JSON.stringify({ companyId: CO, conversationId: 'cv', to: MOBILE, text: 'Your order is ready', senderName: 'Scheduled' }), 'SMS on an SMS thread: the same request as before', sms.calls)
+    && JSON.stringify(sms.calls[0].body) === JSON.stringify({ companyId: CO, conversationId: 'cv', to: MOBILE, text: 'Your order is ready', senderName: 'Scheduled', fromPerson: true }), 'SMS on an SMS thread: texted, as someone on the team wrote it', sms.calls)
   // An SMS thread that began as a website chat is texted as before (no new check on it).
   const moved = await deliver({ channel: 'sms', visitor_id: 'v1', contact_id: 'ct', sms_number: MOBILE, sms_enabled: false }, 'sms', { contacts: [{ id: 'ct', company_id: CO, phone: MOBILE, source: 'widget' }] })
   ok(moved.r.ok && moved.calls.length === 1 && moved.calls[0].path === SMS, 'an SMS thread that began as a website chat: texted as before', moved)

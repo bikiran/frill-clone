@@ -112,6 +112,7 @@ export async function POST(req: NextRequest) {
       content,
       attachments,
       reply_to: uuid(body.replyTo),
+      ...(senderType === 'system' ? { metadata: { for_chat: true } } : {}),
     }).select().maybeSingle()
 
     if (error) {

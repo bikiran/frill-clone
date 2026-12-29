@@ -1325,9 +1325,9 @@ export async function executeAction(db: SupabaseClient, ctx: AssistantContext, n
       phone: phone || undefined, email: (contact?.email) || undefined,
       senderName: ctx.companyName, origin: ctx.siteOrigin,
       preferChannel: args?.channel === 'email' ? 'email' : undefined,
-      force: true, db: D,
+      db: D,
     })
-    const channelLabel = delivery.channel === 'sms' ? 'SMS' : delivery.channel === 'email' ? 'Email' : delivery.channel === 'live_chat' ? 'Live chat' : 'message'
+    const channelLabel = delivery.channel === 'sms' ? 'SMS' : delivery.channel === 'email' ? 'Email' : 'message'
     await logAiEvent(D, { companyId: ctx.companyId, userId: ctx.userId, action: 'Sent message', tool: name, entityType: 'message', entityId: conversationId, input: { contactId: contact?.id || null, phone: phone || null, text, channel: delivery.channel }, result: { sent: delivery.sent, channel: delivery.channel } })
     if (!delivery.sent) return { ok: false, error: delivery.error || `Could not deliver the ${channelLabel}.` }
     // Record it in the thread so it actually shows in the inbox. deliverAutomated
@@ -1597,7 +1597,7 @@ export async function executeAction(db: SupabaseClient, ctx: AssistantContext, n
     const href = `/admin/inbox?conversation=${conversationId}`
     const deliver = (text: string, subject: string) => deliverAutomatedMessage({
       companyId: ctx.companyId, conversationId, text, subject, phone: r.phone || undefined, email: email || undefined,
-      senderName: ctx.companyName, origin: ctx.siteOrigin, preferChannel: r.phone ? undefined : 'email', force: true, db: D,
+      senderName: ctx.companyName, origin: ctx.siteOrigin, preferChannel: r.phone ? undefined : 'email', db: D,
     })
 
     if (name === 'send_payment_link') {
@@ -1614,7 +1614,7 @@ export async function executeAction(db: SupabaseClient, ctx: AssistantContext, n
       // The payment card is already in the thread (chat-payment adds it), so only deliver.
       const sent = await deliver(fillLink(String(args?.text || `Here's your secure payment link${description ? ` for ${description}` : ''}: {link}`), link), `Your payment link from ${ctx.companyName}`)
       await logAiEvent(D, { companyId: ctx.companyId, userId: ctx.userId, action: 'Sent payment link', tool: name, entityType: 'conversation', entityId: conversationId, input: { amount, description, contactId: r.contact?.id || null }, result: { sent: sent.sent, channel: sent.channel, link } })
-      return { ok: true, entityType: 'conversation', entityId: conversationId, card: { kind: 'payment_link', title: `Payment link for ${money(amount)} ${sent.sent ? 'sent' : 'created'}`, lines: [`To ${r.name}${sent.sent ? ` · ${sent.channel === 'email' ? 'Email' : sent.channel === 'live_chat' ? 'Live chat' : 'SMS'}` : ' · not delivered, copy it from the conversation'}`, description || null, link].filter(Boolean), href }, undo: null }
+      return { ok: true, entityType: 'conversation', entityId: conversationId, card: { kind: 'payment_link', title: `Payment link for ${money(amount)} ${sent.sent ? 'sent' : 'created'}`, lines: [`To ${r.name}${sent.sent ? ` · ${sent.channel === 'email' ? 'Email' : 'SMS'}` : ' · not delivered, copy it from the conversation'}`, description || null, link].filter(Boolean), href }, undo: null }
     }
 
     if (name === 'request_media') {
@@ -1634,7 +1634,7 @@ export async function executeAction(db: SupabaseClient, ctx: AssistantContext, n
         const sent = await deliverAutomatedMessage({
           companyId: ctx.companyId, conversationId, text: `${text}\nUpload here (private, full quality): ${link}`,
           subject: `${ctx.companyName}: could you send us some photos?`, phone: undefined, email,
-          senderName: ctx.companyName, origin: ctx.siteOrigin, preferChannel: 'email', force: true, db: D,
+          senderName: ctx.companyName, origin: ctx.siteOrigin, preferChannel: 'email', db: D,
         })
         via = sent.sent && sent.channel === 'email' ? 'Email' : 'not delivered'
       }
@@ -1670,7 +1670,7 @@ export async function executeAction(db: SupabaseClient, ctx: AssistantContext, n
       await D.from('conversations').update({ last_message: text.slice(0, 200), last_message_at: new Date().toISOString() }).eq('id', conversationId)
     } catch {}
     await logAiEvent(D, { companyId: ctx.companyId, userId: ctx.userId, action: 'Sent booking link', tool: name, entityType: 'conversation', entityId: conversationId, input: { service: args?.service || null }, result: { url, channel: sent.channel } })
-    return { ok: true, entityType: 'conversation', entityId: conversationId, card: { kind: 'booking_link', title: `Booking link sent to ${r.name}`, lines: [sent.channel === 'email' ? 'Email' : sent.channel === 'live_chat' ? 'Live chat' : 'SMS', url], href }, undo: null }
+    return { ok: true, entityType: 'conversation', entityId: conversationId, card: { kind: 'booking_link', title: `Booking link sent to ${r.name}`, lines: [sent.channel === 'email' ? 'Email' : 'SMS', url], href }, undo: null }
   }
 
   return { ok: false, error: `Unknown action: ${name}` }

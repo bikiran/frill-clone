@@ -11,6 +11,8 @@
  *     is automatic then answers that text or email;
  *   • replies the team texted or emailed, only until the customer's first
  *     text or email (from then on they may answer, and quote, those).
+ * Never what Colvy posts about the customer (aboutCustomer): anyone who types
+ * a customer's email is in a chat linked to them. Those go by text or email.
  * Pure: used by the chat's routes, by what the AI reads before answering in a
  * chat, and by the inbox.
  */
@@ -41,10 +43,30 @@ export function lastSaidInChat(newest: any[]): boolean {
   return !!last && !fromElsewhere(last)
 }
 
-/** Colvy's notes for the team: an order, a cart, a phone call. */
-export function teamNote(m: any): boolean {
-  const meta = m?.metadata || {}
-  return m?.sender_type === 'system' && !!(meta.abandoned_cart || meta.order_event || meta.internal || meta.call_event)
+/** On the row of an automatic message about the customer: their order, delivery, cart, receipt, booking. */
+const NOTICES = ['order_automation', 'order_update', 'tracking', 'delivery_update', 'cart_recovery', 'bulk_batch', 'sales_followup', 'notice']
+
+const paymentLine = (m: any) => ['payment_received', 'payment_refunded'].includes(m?.metadata?.kind)
+
+/** The few system lines written for the chat. Any other is a note for the team. */
+function writtenForChat(m: any): boolean {
+  const meta = m.metadata || {}
+  if (meta.for_chat || m.message_type === 'order' || meta.kind === 'listing_enquiry' || paymentLine(m)) return true
+  // Saved before for_chat was: the chat's first line, and how a claim ended.
+  return !Object.keys(meta).length && / started a chat$|^(✅ Refunded|🎟️ Store credit issued|📦 Replacement flagged)/u.test(String(m.content || ''))
+}
+
+/**
+ * Posted by Colvy about the customer the conversation is linked to, not in
+ * answer to what was said in it: an order's update, a delivery and its address,
+ * a cart, a receipt, a booking, a sale, a call.
+ */
+export function aboutCustomer(m: any): boolean {
+  if (m?.sender_type === 'system') return !writtenForChat(m)
+  if (m?.sender_type !== 'agent') return false
+  const meta = m.metadata || {}
+  // A review request posted in the chat is one the business chose to send there.
+  return NOTICES.some(k => meta[k]) || (!!meta.review_request && !sentInChat(m))
 }
 
 /**
@@ -57,6 +79,7 @@ export function chatMessages<T extends Record<string, any>>(rows: T[], o: { part
   let elsewhere = !!o.partial                    // their latest message came from outside the chat
   let wroteElsewhere = !!(o.partial || o.othersToo)   // some message did
   const uploadLinks: string[] = []               // the upload links the chat shows
+  let askedToPay = false                         // it shows a payment request
   return rows.filter(m => {
     if (m.sender_type === 'internal' || m.is_internal || m.internal) return false
     if (m.sender_type === 'visitor') {
@@ -66,9 +89,10 @@ export function chatMessages<T extends Record<string, any>>(rows: T[], o: { part
       if (elsewhere) wroteElsewhere = true
       return !elsewhere
     }
-    if (teamNote(m)) return false
+    if (aboutCustomer(m) || (paymentLine(m) && !askedToPay)) return false
     // Only what a person sends from the inbox carries a sender_id.
     const show = sentInChat(m) ? !elsewhere || !!m.sender_id : !wroteElsewhere
+    if (show && m.message_type === 'payment') askedToPay = true
     if (show && m.message_type === 'media_request' && m.message_payload?.token) uploadLinks.push(String(m.message_payload.token))
     return show
   })

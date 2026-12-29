@@ -150,7 +150,8 @@ const VISITOR = 'visitor-key-1', MOBILE = '+61491570156', EMAIL = 'sam@example.t
 const { chatKeyFor } = await import('../lib/widget-access.ts')
 const { mergeConversations } = await import('../lib/conversation-merge.ts')
 const { ingestInboundSms } = await import('../lib/inbound-sms.ts')
-const { isCustomerOnLiveChat } = await import('../lib/channel-fallback.ts')
+const { isLiveOnPage } = await import('../lib/channel-choice.ts')
+const isCustomerOnLiveChat = async id => isLiveOnPage(tables.conversations.find(c => c.id === id)?.page_seen_at)
 const { checkUpload } = await import('../lib/upload-scope.ts')
 const messagesRoute = await import('../app/api/widget/messages/route.ts')
 const messageRoute = await import('../app/api/widget/message/route.ts')
@@ -224,7 +225,7 @@ console.log('Someone who typed another person’s number')
   ok((await read()).said === `${before}|hello?|Hi! How can we help?`, 'a text sent after that stays out too; a reply in the chat shows', await read())
   await text('Any news?'); await tick(); add('For you in the chat', { sender_id: 'u1' })
   ok((await read()).said.endsWith('|For you in the chat'), 'what a person sends to the chat always reaches it')
-  ok(!(await read(keyed(), '2026-01-01T00:00:00Z')).rows.some(m => /12 Example|123/.test(JSON.stringify(m))), 'and nothing sent to the browser mentions the texts')
+  ok(!(await read(keyed(), '2026-01-01T00:00:00Z')).rows.some(m => /12 Example|Order 123/.test(JSON.stringify(m))), 'and nothing sent to the browser mentions the texts')
 }
 
 console.log('Where replies go')

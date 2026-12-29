@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
     const body0 = await req.json()
     // checkOptOut: a staff action that sends something on its own (an upload
     // link) asks for the opt-out check that every automated text gets.
-    const { companyId, to, text, senderName, attachments, skipChatMessage, checkOptOut } = body0
+    const { companyId, to, text, senderName, attachments, skipChatMessage, checkOptOut, fromPerson } = body0
     // from: send from this business line instead of the usual texting number
     // (a text back comes from the number the customer rang). Honoured only
     // for the business's own lines that can text; anything else is ignored.
@@ -298,7 +298,8 @@ export async function POST(req: NextRequest) {
         attachments: atts,
         delivery_channel: 'sms',
         telnyx_message_id: providerMessageId,
-        ...(trackedLinks.length ? { metadata: { links: trackedLinks } } : {}),
+        // Colvy's own (a receipt, a booking, an invoice) is about the customer: not for the website chat.
+        metadata: { ...(trackedLinks.length ? { links: trackedLinks } : {}), ...(internal && !fromPerson ? { notice: true } : {}) },
       }
       const insertP = (async () => {
         let r: any = await db.from('messages').insert({ ...msgRow, ...(clientMessageId ? { id: clientMessageId } : {}) }).select('*').maybeSingle()
@@ -359,6 +360,7 @@ export async function POST(req: NextRequest) {
         await db.from('messages').insert({
           conversation_id: convId, company_id: companyId, sender_type: 'agent',
           content: body, delivery_channel: 'sms',
+          ...(internal && !fromPerson ? { metadata: { notice: true } } : {}),
         })
         await db.from('conversations').update({
           last_message: body.slice(0, 120), last_message_at: new Date().toISOString(),

@@ -139,6 +139,7 @@ export async function POST(req: NextRequest) {
       try {
         await db.from('messages').insert({
           conversation_id: conversationId, company_id: companyId, sender_type: 'system', content: resultMessage,
+          metadata: { for_chat: true },
         })
         await db.from('conversations').update({ last_message: resultMessage.replace(/\*/g, ''), last_message_at: new Date().toISOString() }).eq('id', conversationId)
       } catch {}

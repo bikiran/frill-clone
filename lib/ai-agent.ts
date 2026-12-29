@@ -13,6 +13,7 @@ import { modelFor, trackAi } from '@/lib/ai-models'
 import { memoryForPrompt, memoryBlock } from '@/lib/agent/business-memory'
 import { readStoreJson } from '@/lib/store-response'
 import { answerableFrom } from '@/lib/widget-access'
+import { aboutCustomer } from '@/lib/chat-visible'
 import { chatVisitor, onlyTyped, visitorText } from '@/lib/chat-identity'
 
 const admin = () => createClient(
@@ -654,6 +655,8 @@ WHAT YOU CANNOT DO
   //   2. Consecutive messages from the same side weren't merged, so the API got
   //      user/user or assistant/assistant runs and lost the thread.
   const usable = readable.filter(m =>
+    // Someone who only typed the customer's details and now texts isn't told what Colvy sent that customer.
+    !(visitor && aboutCustomer(m)) &&
     (m.sender_type === 'visitor' || m.sender_type === 'agent') &&
     (m.content || '').trim().length > 0
   )
