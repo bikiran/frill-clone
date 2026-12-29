@@ -39,7 +39,7 @@ export default function InboxOverlays() {
     editOrderLoading, editOrderSaving, editingScheduled, emailGalleryMedia, filteredConvs, filters,
     filtersCustomDates, folderBtnInbox, forwardBusy, forwardPicked, forwardResults, forwardSearch,
     forwardTo, forwarding, galleryFolder, galleryFolders, galleryIndex, galleryItems, gallerySearch,
-    gallerySelected, invoicePreview, invoiceSending, loadConversationExtras, reloadThread, scrollBottom, deliveryView, setDeliveryView, loadConversations,
+    gallerySelected, internalMode, invoicePreview, invoiceSending, loadConversationExtras, reloadThread, scrollBottom, deliveryView, setDeliveryView, loadConversations,
     loadGalleryFolder, markRead, mergeConversation, mrAccept, mrExpiry, mrMaxFiles, mrPrompt,
     mrSaving, myName, orderGallery, orderPrefillCart, outboundChannel, outlets, payAddress, payAmount, payDesc, paySending, pickerItems, pickupModal, pickupSending, pinnedIds,
     podFiles, podNote, podSending, productError, productQuery, productSearchedFor, productSearching, productSent,
@@ -69,7 +69,7 @@ export default function InboxOverlays() {
   // order's new status) once the panel closes. Reloading straight away closed
   // the panel before its "Claim sorted" screen could show.
   const doaDone = useRef(false)
-  // Send from gallery: Colvy's own gallery, or Pixcast's photos when it's
+  // Send from gallery: Colvy's own gallery, or what Pixcast shares when it's
   // connected (Integrations → Pixcast). Opens on Colvy's each time.
   const [gallerySource, setGallerySource] = useState<'colvy' | 'pixcast'>('colvy')
   const [hasPixcast, setHasPixcast] = useState(false)
@@ -875,7 +875,7 @@ export default function InboxOverlays() {
               )}
               <button onClick={() => setShowMediaPicker(false)} aria-label="Close" style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: 'var(--slate)' }}>✕</button>
             </div>
-            {gallerySource === 'pixcast' && companyId ? <PixcastPhotos companyId={companyId} onAttach={stageGalleryItems} /> : (
+            {gallerySource === 'pixcast' && companyId ? <PixcastPhotos companyId={companyId} channel={internalMode ? '' : composeChannel()} onAttach={stageGalleryItems} /> : (
             <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
               <div style={{ width: 170, borderRight: '1px solid var(--border)', padding: 12, overflowY: 'auto', flexShrink: 0 }}>
                 <button onClick={() => loadGalleryFolder(null)} style={folderBtnInbox(galleryFolder === null)}>All media</button>

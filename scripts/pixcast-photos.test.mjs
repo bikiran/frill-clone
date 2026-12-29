@@ -1,4 +1,4 @@
-// Runnable tests for Pixcast photos in "Send from gallery" (lib/pixcast,
+// Runnable tests for Pixcast in "Send from gallery": photos and videos (lib/pixcast,
 // app/api/pixcast/photos) and connecting Pixcast under Integrations.
 //
 //   npx tsx scripts/pixcast-photos.test.mjs
@@ -124,7 +124,12 @@ const id = n => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
 const photo = (n, name) => ({ id: id(n), name, url: `https://media.pixcast.io/org/${n}.jpg`, mime_type: 'image/jpeg', width: 1600, height: 1067, created_at: `2026-12-2${n}T04:00:00+00:00` })
 const LIBRARY = [photo(3, 'Betta (edited)'), photo(2, 'Neon tetra (edited)'), photo(1, 'Pine cabinet (edited)')]
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4])
-let asked = [], stored = [], files = {}, pixcastDown = false
+const enc = s => new TextEncoder().encode(s)
+const pad = (head, size) => { const b = new Uint8Array(size); b.set(head); return b }
+const boxed = (brand, size = 200) => pad([0, 0, 0, 24, ...enc('ftyp' + brand)], size)
+const MB = 1024 * 1024
+// extra: what Pixcast lists besides LIBRARY; answer: what it answers with instead.
+let asked = [], stored = [], files = {}, pixcastDown = false, extra = [], answer = null
 const reply = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } })
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(String(url instanceof Request ? url.url : url))
@@ -143,15 +148,16 @@ globalThis.fetch = async (url, init = {}) => {
     if (!app) return reply({ error: 'Missing, wrong or revoked API key.' }, 401)
     if (u.pathname === '/api/v1/workspace') return reply({ workspace: { name: 'Pet Supply Test' }, app })
     if (app !== 'colvy') return reply({ error: 'This key can’t be used here.' }, 403)
+    if (answer) return reply(answer)
     const limit = Number(u.searchParams.get('limit')), before = u.searchParams.get('before'), s = (u.searchParams.get('search') || '').toLowerCase()
-    const all = LIBRARY.filter(p => p.name.toLowerCase().includes(s) && (!before || p.created_at < before))
+    const all = [...extra, ...LIBRARY].filter(p => p.name.toLowerCase().includes(s) && (!before || p.created_at < before))
     return reply({ photos: [...all.slice(0, limit), ...(s ? [] : [{ ...photo(9, 'Elsewhere'), url: 'https://evil.example/x.jpg' }])], next_before: all.length > limit ? all[limit - 1].created_at : null })
   }
   if (u.hostname === 'media.pixcast.io') { const f = files[u.pathname]; return f ? (f instanceof Response ? f.clone() : new Response(f)) : new Response('gone', { status: 404 }) }
   return new Response('?', { status: 599 })
 }
 const fresh = (cfg = { api_key: KEY }, enabled = true) => {
-  seq = 0; fail = null; asked = []; stored = []; pixcastDown = false
+  seq = 0; fail = null; asked = []; stored = []; pixcastDown = false; extra = []; answer = null
   files = { '/org/1.jpg': JPEG, '/org/2.jpg': JPEG }
   tables = {
     companies: [{ id: CO, name: 'Pet Supply Test', slug: 'petsupplytest', owner_id: OWNER }, { id: OTHER, name: 'Someone Else', slug: 'other', owner_id: id(99) }],
@@ -165,7 +171,7 @@ const P = await import('../lib/pixcast.ts')
 const hdr = t => ({ 'content-type': 'application/json', ...(t ? { authorization: `Bearer ${t}` } : {}) })
 const out = async res => ({ http: res.status, ...(await res.json()) })
 const get = async (qs = '', co = CO, t = 'owner-token') => out(await photos.GET(new NextRequest(`https://app.colvy.com/api/pixcast/photos?companyId=${co}${qs}`, { headers: hdr(t) })))
-const attach = async (list, co = CO, t = 'owner-token') => out(await photos.POST(new NextRequest('https://app.colvy.com/api/pixcast/photos', { method: 'POST', headers: hdr(t), body: JSON.stringify({ companyId: co, photos: list }) })))
+const attach = async (list, co = CO, t = 'owner-token', channel = '') => out(await photos.POST(new NextRequest('https://app.colvy.com/api/pixcast/photos', { method: 'POST', headers: hdr(t), body: JSON.stringify({ companyId: co, channel, photos: list }) })))
 const save = async (config, enabled = true) => out(await configs.POST(new NextRequest('https://app.colvy.com/api/integrations/configs', { method: 'POST', headers: hdr('owner-token'), body: JSON.stringify({ companyId: CO, integrationId: 'pixcast', config, enabled, events: ['order.created'] }) })))
 
 console.log('Connecting')
@@ -196,7 +202,7 @@ console.log('Browsing')
   ok(r.photos.length === 3 && r.photos[0].name === 'Betta (edited)' && r.photos.every(p => p.url.startsWith('https://media.pixcast.io/')), 'its photos, newest first; one hosted elsewhere is left out', r)
   ok(asked[0].auth === `Bearer ${KEY}` && asked[0].redirect === 'manual' && !JSON.stringify(r).includes('pxc_'), 'the key goes to Pixcast only, never to the browser', asked)
   ok((await get('&q=neon')).photos.map(p => p.name).join() === 'Neon tetra (edited)', 'search')
-  const page = await P.listPixcastPhotos(KEY, { limit: 2 })
+  const page = await P.listPixcast(KEY, { limit: 2 })
   const rest2 = await get(`&before=${encodeURIComponent(page.nextBefore)}`)
   ok(page.nextBefore && rest2.photos.map(p => p.name).join() === 'Pine cabinet (edited)' && rest2.nextBefore === null, 'show more', rest2)
   pixcastDown = true
@@ -211,12 +217,79 @@ console.log('Attaching')
   fresh()
   const r = await attach([LIBRARY[2], LIBRARY[1]])
   ok(r.http === 200 && r.items.length === 2 && r.items.every(i => i.kind === 'image' && i.url.startsWith('http://127.0.0.1:1/storage/v1/object/public/media-gallery/')), 'copied into Colvy, not linked to Pixcast', r)
-  ok(stored[0] === `media-gallery/${CO}/pixcast/${id(1)}.jpg` && r.items[0].title === 'Pine cabinet (edited)', 'kept under the business, once per photo', stored)
+  ok(stored[0].startsWith(`media-gallery/${CO}/pixcast/${id(1)}-`) && stored[0].endsWith('.jpg') && r.items[0].title === 'Pine cabinet (edited)', 'kept under the business, once per photo', stored)
   const gone = await attach([LIBRARY[2], LIBRARY[0]])
   ok(gone.http === 404 && /deleted in Pixcast/.test(gone.error) && !gone.items, 'one deleted since: says so, nothing half-attached', gone)
 }
 
-console.log('Only photos from Pixcast')
+// Everything Pixcast shares that Colvy can send, not only editor photos.
+const thing = (n, name, mime, file, more = {}) => ({ id: id(n), name, url: `https://media.pixcast.io/org/${file}`, mime_type: mime, width: 1920, height: 1080, created_at: `2026-12-2${n}T04:00:00+00:00`, ...more })
+const CLIP = thing(6, 'Shop tour', 'video/mp4', '6.mp4', { duration_seconds: 32.4, thumb_url: 'https://media.pixcast.io/cdn-cgi/image/width=480/org/6.jpg' })
+const UPLOAD = thing(5, 'Front window', 'image/webp', '5.webp', { thumb_url: 'https://evil.example/5.jpg' })
+const GIF = thing(4, 'Sale banner', 'image/gif', '4.gif')
+const pick = (it, kind) => ({ id: it.id, name: it.name, url: it.url, kind })
+
+console.log('Uploads, exports and videos')
+{
+  fresh()
+  extra = [thing(9, 'From an iPhone', 'image/heic', '9.heic'), thing(8, 'Logo', 'image/svg+xml', '8.svg'), CLIP, UPLOAD, GIF]
+  const r = await get()
+  ok(r.photos.map(p => `${p.kind}:${p.name}`).join() === 'video:Shop tour,image:Front window,image:Sale banner,image:Betta (edited),image:Neon tetra (edited),image:Pine cabinet (edited)', 'all listed, newest first, each marked photo or video', r.photos)
+  ok(r.leftOut === 3, 'what Colvy can’t send is counted, not lost quietly', r.leftOut)
+  ok(r.photos[0].seconds === 32.4 && r.photos[0].thumb === CLIP.thumb_url && r.photos[1].thumb === null, 'length and small picture; one hosted elsewhere isn’t used', r.photos.slice(0, 2))
+  ok(new URL(asked[0].url).searchParams.get('types') === 'image,video', 'Pixcast is told Colvy takes videos', asked[0].url)
+  extra = [{ ...CLIP, mime_type: null }, { ...UPLOAD, mime_type: null }, { ...GIF, mime_type: 'audio/mpeg' }]
+  ok((await get()).photos.slice(0, 3).map(p => p.kind).join() === 'video,image,image' && (await get()).photos.every(p => p.name !== 'Sale banner'), 'no type given: goes by the file name; sound isn’t listed')
+}
+{
+  fresh()
+  const sharp = (await import('sharp')).default
+  const flat = { create: { width: 8, height: 8, channels: 3, background: '#0ea5e9' } }, clear = { create: { width: 8, height: 8, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }
+  files = { ...files, '/org/6.mp4': boxed('isom', 20 * MB), '/org/5.webp': new Uint8Array(await sharp(flat).webp().toBuffer()), '/org/7.webp': new Uint8Array(await sharp(clear).webp().toBuffer()), '/org/4.gif': pad(enc('GIF89a'), 100) }
+  const r = await attach([pick(CLIP, 'video'), pick(UPLOAD, 'image'), pick(GIF, 'image'), pick(LIBRARY[2], 'image'), pick(thing(7, 'Cutout', 'image/webp', '7.webp'), 'image')])
+  ok(r.http === 200 && r.items.map(i => `${i.title} ${i.kind} ${i.type}`).join() === 'Shop tour video video/mp4,Front window image image/jpeg,Sale banner image image/gif,Pine cabinet (edited) image image/jpeg,Cutout image image/png', 'a video, an upload, a GIF and an edited photo together, in the order picked; WebP as JPEG, or PNG when see-through', r)
+  ok(stored.length === 5 && r.items.every(i => i.url.includes(`/media-gallery/${CO}/pixcast/`)), 'all copied into Colvy', stored)
+}
+{
+  // An export saved again in Pixcast keeps its id and gets a new file.
+  fresh()
+  const first = (await attach([pick(LIBRARY[2], 'image')])).items[0].url
+  const again = (await attach([pick(LIBRARY[2], 'image')])).items[0].url
+  files['/org/1b.jpg'] = pad(JPEG, 90)
+  const changed = (await attach([{ ...pick(LIBRARY[2], 'image'), url: 'https://media.pixcast.io/org/1b.jpg' }])).items[0].url
+  ok(first === again && changed !== first, 'saved again in Pixcast: a new copy, so pictures already sent don’t change', { first, again, changed })
+}
+
+console.log('What each channel takes')
+{
+  fresh()
+  files = { ...files, '/org/6.mp4': boxed('mp42', 20 * MB), '/org/6.mov': boxed('qt  '), '/org/4.gif': pad(enc('GIF89a'), 100), '/org/big.mp4': boxed('isom', 26 * MB), '/org/s.mp4': boxed('isom', MB) }
+  const via = (file, kind, ch) => attach([{ ...pick(CLIP, kind), url: `https://media.pixcast.io/org/${file}` }], CO, 'owner-token', ch)
+  const no = async (file, kind, ch, re, name) => { stored = []; const r = await via(file, kind, ch); ok(r.http === 413 && re.test(r.error) && !stored.length, name, r) }
+  const yes = async (file, kind, ch, name) => { const r = await via(file, kind, ch); ok(r.http === 200 && r.items.length === 1, name, r) }
+  await no('6.mp4', 'video', 'whatsapp', /“Shop tour” is 20 MB, and WhatsApp takes videos up to 16 MB/, 'WhatsApp, a 20 MB video: says so before Send')
+  await no('6.mov', 'video', 'whatsapp', /MOV video, and WhatsApp only takes MP4/, 'WhatsApp, a MOV: says so')
+  await no('4.gif', 'image', 'whatsapp', /GIF/, 'WhatsApp, a GIF: says so')
+  await yes('s.mp4', 'video', 'whatsapp', 'WhatsApp, a small MP4: fine')
+  await yes('6.mp4', 'video', 'facebook', 'Messenger, 20 MB: fine')
+  await no('big.mp4', 'video', 'instagram', /Instagram takes videos up to 25 MB/, 'Instagram, 26 MB: says so')
+  for (const ch of ['sms', 'email', 'widget', '']) await yes('big.mp4', 'video', ch, `${ch || 'a note'}: fine`)
+}
+
+console.log('When it can’t show them')
+{
+  fresh()
+  answer = { items: [] }
+  const odd = await get()
+  ok(odd.http === 502 && !odd.photos, 'an answer Colvy doesn’t understand is a problem, not an empty list', odd)
+  fresh()
+  fail = (m, t) => (t === 'integration_configs' ? { code: '57014', message: 'canceling statement due to statement timeout' } : null)
+  const db = await get()
+  ok(db.http === 502 && /check your Pixcast connection/.test(db.error), 'the connection can’t be read: says so, not an empty list', db)
+  ok((await get('&check=1')).connected === false, 'and the switch isn’t offered')
+}
+
+console.log('Only files from Pixcast')
 {
   fresh()
   for (const [url, why] of [['https://evil.example/org/1.jpg', 'another site'], ['http://media.pixcast.io/org/1.jpg', 'not https'], ['https://media.pixcast.io.evil.example/1.jpg', 'a look-alike address'], ['https://media.pixcast.io:8443/org/1.jpg', 'another port'], ['http://169.254.169.254/latest/meta-data', 'an internal address']]) {
@@ -226,7 +299,19 @@ console.log('Only photos from Pixcast')
   ok((await attach([{ ...LIBRARY[2], id: '../../x' }])).http === 400 && !stored.length, 'an id that isn’t one: refused')
   files['/org/1.jpg'] = new TextEncoder().encode('<html><script>1</script></html>')
   ok((await attach([LIBRARY[2]])).http === 415 && !stored.length, 'a file that isn’t a photo, whatever it’s called: refused')
-  files['/org/1.jpg'] = new Response(new Uint8Array(16 * 1024 * 1024))
+  for (const [brand, what] of [['heic', 'an iPhone photo'], ['avif', 'an AVIF photo'], ['M4A ', 'a sound file'], ['3gp4', 'an old phone clip']]) {
+    files['/org/1.jpg'] = boxed(brand)
+    ok((await attach([LIBRARY[2]])).http === 415 && !stored.length, `${what} in a video’s wrapper: refused`)
+  }
+  files['/org/1.jpg'] = pad([0x1a, 0x45, 0xdf, 0xa3, ...enc('....matroska')], 200)
+  ok((await attach([LIBRARY[2]])).http === 415 && !stored.length, 'an MKV: refused')
+  files['/org/1.jpg'] = pad([0x1a, 0x45, 0xdf, 0xa3, ...enc('....webm')], 200)
+  ok((await attach([LIBRARY[2]])).items?.[0]?.type === 'video/webm', 'a WebM video: fine')
+  stored = []
+  files['/org/1.jpg'] = new Response(boxed('isom'), { headers: { 'content-length': String(101 * MB) } })
+  const long = await attach([LIBRARY[2]])
+  ok(long.http === 413 && /over 100 MB/.test(long.error) && !stored.length, 'a video over 100 MB: refused from its size, before copying', long)
+  files['/org/1.jpg'] = new Response(pad(JPEG, 16 * MB))
   ok((await attach([LIBRARY[2]])).http === 413 && !stored.length, 'over 15 MB: refused')
   ok((await attach(Array(11).fill(LIBRARY[1]))).http === 400, 'more than 10 at once: refused')
 }
