@@ -28,12 +28,16 @@ const sends = new Map<string, number[]>()
  * request. A number that replied STOP (or is blocked) isn't texted, the same
  * as for a real send, and each staff member can send 20 test texts an hour.
  *
- * Body: { companyId, campaignId, to: string | string[] }
+ * message and attachments are what's on the campaign page, saved or not, so the
+ * test is the text they're looking at. The campaign itself isn't changed. Left
+ * out, the saved ones are used.
+ *
+ * Body: { companyId, campaignId, to: string | string[], message?, attachments? }
  * Returns { ok, results: [{ to, ok, error? }], sentTo, preview }.
  */
 export async function POST(req: NextRequest) {
   try {
-    const { companyId, campaignId, to: asked } = await req.json()
+    const { companyId, campaignId, to: asked, message: onPage, attachments: linksOnPage } = await req.json()
     if (!companyId || !campaignId || !asked || (Array.isArray(asked) && !asked.length)) {
       return NextResponse.json({ error: 'Missing companyId, campaignId or a number to text' }, { status: 400 })
     }
@@ -59,7 +63,8 @@ export async function POST(req: NextRequest) {
     const { data: campaign } = await db.from('campaigns')
       .select('*').eq('id', campaignId).eq('company_id', companyId).maybeSingle()
     if (!campaign) return NextResponse.json({ error: 'Campaign not found' }, { status: 404 })
-    if (!campaign.message?.trim()) {
+    const message = typeof onPage === 'string' ? onPage : String(campaign.message || '')
+    if (!message.trim()) {
       return NextResponse.json({ error: 'Write a message before sending a test' }, { status: 400 })
     }
 
@@ -70,18 +75,18 @@ export async function POST(req: NextRequest) {
     // thing. The attached link is included as its destination URL — tracked
     // short links are minted for real recipients only, so a test can't pollute
     // campaign click stats.
-    const atts = Array.isArray(campaign.attachments) ? campaign.attachments : []
+    const atts = [linksOnPage, campaign.attachments].find(Array.isArray)?.filter((a: any) => a && typeof a === 'object') || []
     const primary = atts.find((a: any) => a.kind !== 'coupon')
     const cp = atts.find((a: any) => a.kind === 'coupon')
 
     // A customer's number gets their own first name, as the real send would.
-    const bodyFor = (firstName: string) => `[TEST] ${renderVariables(campaign.message, {
+    const bodyFor = (firstName: string) => `[TEST] ${renderVariables(message, {
       first_name: firstName || 'there',
       store_name: company?.name || 'our store',
       outlet: campaign.sender_name || company?.name || 'our store',
       order_number: '000000',
       coupon_code: cp?.code ? String(cp.code).toUpperCase() : 'SAMPLE',
-      short_link: primary?.url || `https://${company?.slug || 'colvy'}.colvy.com`,
+      short_link: String(primary?.url || '') || `https://${company?.slug || 'colvy'}.colvy.com`,
     })}`
     const testBody = bodyFor('there')
 
