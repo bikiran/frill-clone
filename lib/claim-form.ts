@@ -8,6 +8,9 @@
  */
 export type VisitorDetails = { name?: string | null; email?: string | null; phone?: string | null }
 
+// Questions answered by choosing, not typing.
+const PICKED = new Set(['multiple_choice', 'picture_choice', 'yes_no', 'dropdown', 'rating', 'opinion_scale', 'nps'])
+
 const clean = (v: unknown) => String(v ?? '').trim().replace(/\s+/g, ' ')
 
 /** The first word of the name the visitor typed, for "Hi {name}". */
@@ -20,6 +23,7 @@ export function claimAnswers(questions: any[] | null | undefined, who: VisitorDe
   const last = rest.join(' ')
   const out: Record<string, string> = {}
   ;(Array.isArray(questions) ? questions : []).forEach((q: any, i) => {
+    if (PICKED.has(q?.type)) return   // "Email or phone?" is a choice, not their number
     const label = String(q?.title || q?.label || q?.question || '').toLowerCase()
     const value = label.includes('first name') ? first
       : label.includes('last name') ? last

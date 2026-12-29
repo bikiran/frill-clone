@@ -233,6 +233,7 @@ console.log('The customer themselves')
   ok(JSON.stringify(fill({ name: 'Emma Lane', email: EMMA.email, phone: '0491 570 156' })) === JSON.stringify({ q1: 'Emma', q2: 'Lane', q3: EMMA.email, q4: '0491 570 156' }), 'so their form starts filled in as before', fill({ name: 'Emma Lane', email: EMMA.email, phone: '0491 570 156' }))
   ok(JSON.stringify(fill({ name: 'Alex', email: EMMA.email })) === JSON.stringify({ q1: 'Alex', q3: EMMA.email }), 'what they left out is left blank')
   ok(JSON.stringify(form?.claimAnswers([{ label: 'Full name' }, { question: 'Name' }, { title: 'Your story' }], { name: ' Emma  Lane ' })) === JSON.stringify({ 0: 'Emma Lane', 1: 'Emma Lane' }), 'a full-name question gets the whole name')
+  ok(JSON.stringify(form?.claimAnswers([{ id: 'a', title: 'Email or phone?', type: 'dropdown' }, { id: 'b', title: 'Phone', type: 'phone' }], { email: EMMA.email, phone: '0491 570 156' })) === JSON.stringify({ b: '0491 570 156' }), 'a question answered by choosing is left alone')
   ok(JSON.stringify(fill({})) === '{}' && JSON.stringify(form?.claimAnswers(null, null)) === '{}', 'nothing typed, nothing filled in')
 }
 

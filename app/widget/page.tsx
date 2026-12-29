@@ -2710,10 +2710,11 @@ function WidgetInteractive({ msg, companyId, conversationId, respondent, visitor
                     })}
                   </div>
                 ) : (q.type === 'long_text') ? (
-                  <textarea onChange={e => setA(e.target.value)} rows={3} placeholder={q.placeholder || 'Type your answer…'}
+                  <textarea value={answers[qId] ?? ''} onChange={e => setA(e.target.value)} rows={3} placeholder={q.placeholder || 'Type your answer…'}
                     style={{ width: '100%', padding: '9px 10px', borderRadius: 8, border: '1px solid #e5e5e5', fontSize: 13, boxSizing: 'border-box', resize: 'vertical' }} />
                 ) : (
                   <input
+                    value={answers[qId] ?? ''}
                     onChange={e => setA(e.target.value)}
                     placeholder={q.placeholder || (q.type === 'email' ? 'you@email.com' : q.type === 'phone' ? '04XX XXX XXX' : 'Type your answer…')}
                     style={{ width: '100%', padding: '9px 10px', borderRadius: 8, border: '1px solid #e5e5e5', fontSize: 13, boxSizing: 'border-box' }} />
