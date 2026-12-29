@@ -19,6 +19,7 @@ import { agentsPaused, getAgentChannels, channelKey } from './pilot'
 import { agentsOnPlan } from './access'
 import { retireStaleSuggestions } from './approvals'
 import { quietVerdict } from '@/lib/conversation-protection'
+import { answerableFrom } from '@/lib/widget-access'
 
 // Where Colvy AI's older auto-reply also runs — it stands down here once the
 // Support Agent replies on its own (app/api/ai/reply).
@@ -50,7 +51,7 @@ export function pickRole(enabled: Set<string>, text: string): { roleKey: string;
 // conversation; the agent must then follow the email settings and answer by
 // email, not by text or in a widget nobody is watching.
 export async function startSupportAgentForConversation(db: any, conversationId: string, opts: { debounceMs?: number; deadlineMs?: number; run?: boolean; channel?: string | null } = {}) {
-  const { data: conv } = await db.from('conversations').select('id, company_id, channel, contact_id').eq('id', conversationId).maybeSingle()
+  const { data: conv } = await db.from('conversations').select('id, company_id, channel, contact_id, visitor_id').eq('id', conversationId).maybeSingle()
   const arrivedOn = opts.channel || conv?.channel
   const key = channelKey(arrivedOn)
   if (!conv?.company_id || !key) return { started: false, reason: 'channel' }
@@ -70,7 +71,7 @@ export async function startSupportAgentForConversation(db: any, conversationId: 
 
   await new Promise(r => setTimeout(r, opts.debounceMs ?? DEBOUNCE_MS))
 
-  const { data: msgs } = await db.from('messages').select('id, sender_type, is_ai, is_internal, content, created_at, sender_email, metadata')
+  const { data: msgs } = await db.from('messages').select('id, sender_type, sender_id, is_ai, is_internal, content, created_at, sender_email, metadata, delivery_channel, message_type, message_payload, attachments')
     .eq('conversation_id', conversationId).order('created_at', { ascending: false }).limit(15)
   // The automatic missed-call text (lib/missed-call-text) isn't anyone answering
   // the customer, so it neither stops the agent nor ends their latest burst.
@@ -86,8 +87,10 @@ export async function startSupportAgentForConversation(db: any, conversationId: 
   const aiSince = list.some((m: any) => m.sender_type === 'agent' && m.is_ai && new Date(m.created_at) > new Date(lastCustomer.created_at))
   if (aiSince) return { started: false, reason: 'already answered' }
   // Collect the customer's latest burst (their messages since anyone else spoke).
+  // In a website chat, not a text of theirs in between (lib/chat-visible).
+  const readable = new Set(await answerableFrom<any>(db, { ...conv, channel: arrivedOn }, list.slice().reverse(), (msgs || []).length === 15))
   const burst: string[] = []
-  for (const m of list) { if (m.sender_type !== 'visitor') break; burst.unshift(String(m.content || '').trim()) }
+  for (const m of list) { if (m.sender_type !== 'visitor') break; if (readable.has(m)) burst.unshift(String(m.content || '').trim()) }
 
   const text = burst.filter(Boolean).join('\n')
   if (!text.trim()) return { started: false, reason: 'no text' }   // a photo or sticker on its own

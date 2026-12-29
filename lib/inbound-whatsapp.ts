@@ -104,6 +104,8 @@ export async function ingestInboundWhatsApp(p: InboundWhatsApp): Promise<Inbound
     await logEnquiryReopened(db, { conversationId: conv.id, companyId, prevStatus: conv.status, actorName: name, via: 'WhatsApp message' })
     await db.from('conversations').update({
       status: 'open', is_unread: true, channel: 'whatsapp',
+      // Replies go there, even with a website chat still open (lib/chat-visible).
+      page_seen_at: null,
       unread_count: (conv.unread_count || 0) + 1,
       last_message: summary, last_message_at: now, last_customer_activity_at: now, updated_at: now,
       ...(contactId && !conv.contact_id ? { contact_id: contactId } : {}),

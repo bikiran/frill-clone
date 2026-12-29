@@ -27,7 +27,6 @@
 
 import { lastTextedNumber } from '@/lib/reply-number'
 import { phoneKey } from '@/lib/phone'
-import { WIDGET_CHANNELS } from '@/lib/widget-access'
 
 export type MergeOutcome =
   | { ok: true; conversation: any; moved: number; followsLater: boolean }
@@ -58,7 +57,9 @@ export async function mergeConversations(db: any, o: { companyId: string; source
 
   // The website chat's own messages (its latest 200), noted before they move.
   let chatIds: string[] | null = null
-  if (WIDGET_CHANNELS.has(String(source.channel || '').toLowerCase()) && source.visitor_id) {
+  // Also when it went on by text or email: which of them were said in the chat
+  // is read from the messages (lib/chat-visible).
+  if (source.visitor_id) {
     const { data } = await db.from('messages').select('id').eq('conversation_id', sourceId).order('created_at', { ascending: false }).limit(200)
     chatIds = (data || []).map((m: any) => m.id)
   }

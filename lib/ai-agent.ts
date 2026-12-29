@@ -12,6 +12,7 @@ import { trackLinksInText } from '@/lib/link-tracking'
 import { modelFor, trackAi } from '@/lib/ai-models'
 import { memoryForPrompt, memoryBlock } from '@/lib/agent/business-memory'
 import { readStoreJson } from '@/lib/store-response'
+import { answerableFrom } from '@/lib/widget-access'
 
 const admin = () => createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -453,13 +454,17 @@ export async function runAiAgent(opts: {
   // sent, so in a long conversation the AI answered a months-old "hi" instead
   // of the customer's actual question.)
   const { data: msgs } = await db.from('messages')
-    .select('sender_type, content, is_ai, created_at, metadata')
+    .select('sender_type, sender_id, content, is_ai, is_internal, created_at, metadata, delivery_channel, message_type, message_payload, attachments')
     .eq('conversation_id', opts.conversationId)
     .order('created_at', { ascending: false }).limit(40)
 
   const history = (msgs || []).slice().reverse()
   const last = [...history].reverse().find(m => m.sender_type === 'visitor')
   if (!last?.content) return { replied: false, reason: 'Nothing to answer' }
+  // In a website chat it read the customer's texts and emails too, and could
+  // have repeated them to whoever is in the chat (lib/chat-visible).
+  const readable = await answerableFrom<any>(db, conv, history, history.length === 40)
+  if (!readable.includes(last)) return { replied: false, reason: 'Their latest message didn’t come through the website chat' }
 
   // Don't talk over a human. If a person replied AFTER the customer's latest
   // message, they're handling it — stay out.
@@ -645,7 +650,7 @@ WHAT YOU CANNOT DO
   //      "assistant" turns, polluting the context.
   //   2. Consecutive messages from the same side weren't merged, so the API got
   //      user/user or assistant/assistant runs and lost the thread.
-  const usable = history.filter(m =>
+  const usable = readable.filter(m =>
     (m.sender_type === 'visitor' || m.sender_type === 'agent') &&
     (m.content || '').trim().length > 0
   )

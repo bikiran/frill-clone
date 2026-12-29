@@ -1,6 +1,7 @@
 'use client'
 
 import { supabase } from '@/lib/supabase'
+import { sentInChat } from '@/lib/chat-visible'
 
 /**
  * Live chat delivery to the public widget, over Broadcast rather than
@@ -39,9 +40,12 @@ export interface BroadcastMessage {
  * Announce a message to whoever is watching this conversation.
  * Safe to call from anywhere; failures are swallowed so a send is never lost
  * because the socket was unavailable.
+ *
+ * Only what was sent in the chat. The visitor may not be who a text or an email
+ * went to; if the chat shows one, it comes with the next refetch (lib/chat-visible).
  */
 export async function broadcastMessage(conversationId: string, message: BroadcastMessage) {
-  if (!conversationId) return
+  if (!conversationId || !sentInChat(message)) return
   try {
     const ch = supabase.channel(widgetChannelName(conversationId), {
       config: { broadcast: { self: false } },
