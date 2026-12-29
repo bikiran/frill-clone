@@ -19,8 +19,11 @@ import { prextyMemberCode } from '@/lib/prexty-member'
 import { prextyQuoteText } from '@/lib/prexty-quote'
 import { prextyLoyaltyText } from '@/lib/prexty-loyalty'
 import { prextyLineExtras } from '@/lib/prexty-lines'
+import { prextyCampaign } from '@/lib/prexty-campaign'
 
 export const dynamic = 'force-dynamic'
+// A bulk message can bring thousands of customers.
+export const maxDuration = 120
 
 // Work that need not hold up the answer to Prexty: after the response where Next allows it, else
 // started without waiting (a direct call in a test has no request to run it after).
@@ -54,6 +57,9 @@ const admin = () => createClient(
 //
 // Loyalty texts (event "loyalty.text", lib/prexty-loyalty): birthday bonus and
 // points expiring soon, worded by Prexty from the business's template.
+//
+// Bulk message (event "campaign.audience", lib/prexty-campaign): the customers
+// listed in Prexty become a draft campaign's audience. Nothing is sent.
 //
 // Text receipt (event "receipt.text"): the register's Text receipt button sends
 // the sale with { text_receipt: { to: <mobile> } }. The sale is kept as usual,
@@ -176,6 +182,21 @@ export async function POST(req: NextRequest) {
       const to = phoneKey(String(body?.text_loyalty?.to || ''))
       await logWebhookEvent({ source: 'prexty', eventType: evt, companyId, payload: { kind: body?.kind ?? null, to: to ? `…${to.slice(-3)}` : null } })
       return NextResponse.json(await prextyLoyaltyText(db, companyId, body, { origin: new URL(req.url).origin }))
+    }
+
+    // Prexty's Message button on its Customers list: a draft campaign for the
+    // customers listed (lib/prexty-campaign). Only counts are logged.
+    if (evt === 'campaign.audience') {
+      const payload = { channel: body?.channel ?? null, customers: Array.isArray(body?.customers) ? body.customers.length : 0 }
+      try {
+        const done = await prextyCampaign(db, companyId, body)
+        await logWebhookEvent({ source: 'prexty', eventType: evt, companyId, payload: { ...payload, campaign: done.campaign?.id ?? null, recipients: done.recipients ?? 0 } })
+        return NextResponse.json(done)
+      } catch (e: any) {
+        console.error('[prexty campaign]', e?.message || e)
+        await logWebhookEvent({ source: 'prexty', eventType: evt, companyId, status: 'error', error: e?.message, payload })
+        return NextResponse.json({ ok: true, campaign: null, error: 'Colvy couldn’t make the draft just now. Try again.' })
+      }
     }
 
     // Customer created/updated in Prexty → upsert a Colvy contact (no order).
