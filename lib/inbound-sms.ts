@@ -167,6 +167,9 @@ export async function ingestInboundSms(params: {
   await db.from('conversations').update({
     last_message: summary, last_message_at: new Date().toISOString(),
     is_unread: true, channel: 'sms', status: 'open',
+    // Replies go by text, even with a website chat still open: the number is
+    // only what its visitor typed (lib/chat-visible).
+    page_seen_at: null,
     ...(!optingOut && sameNumber ? { sms_enabled: true } : {}),
     unread_count: (conv.unread_count || 0) + 1, updated_at: new Date().toISOString(),
   }).eq('id', conv.id)

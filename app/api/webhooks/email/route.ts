@@ -470,6 +470,8 @@ export async function POST(req: NextRequest) {
       is_unread: true,
       // An inbound message reopens a closed enquiry — the customer is back.
       status: 'open',
+      // Replies go by email, even with a website chat still open (lib/chat-visible).
+      page_seen_at: null,
       unread_count: (conv.unread_count || 0) + 1,
     }).eq('id', conv.id)
 

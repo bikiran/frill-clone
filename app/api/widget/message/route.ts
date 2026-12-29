@@ -1,4 +1,4 @@
-import { visitorConversation } from '@/lib/widget-access'
+import { visitorConversation, WIDGET_CHANNELS } from '@/lib/widget-access'
 import { attachListingFromPage } from '@/lib/listings-server'
 import { internalHeaders } from '@/lib/internal-call'
 import { NextRequest, NextResponse, after } from 'next/server'
@@ -131,10 +131,10 @@ export async function POST(req: NextRequest) {
       updated_at: new Date().toISOString(),
       // Someone typing in the chat is on the page: replies stay live.
       ...(senderType === 'visitor' ? { page_seen_at: new Date().toISOString() } : {}),
-      // Merged into their texts or emails: it's a live chat now, as a text makes
-      // it SMS (lib/inbound-sms). Otherwise the thank-you is texted to someone
-      // sitting in the chat, and the inbox offers to reply by SMS.
-      ...(conv.merged_from && senderType === 'visitor' ? { channel: 'widget' } : {}),
+      // It went on by text or email, or was merged into those: it's a live chat
+      // now, as a text makes it SMS (lib/inbound-sms). Otherwise the thank-you is
+      // texted to someone sitting in the chat, and the inbox offers to reply by SMS.
+      ...(senderType === 'visitor' && (conv.merged_from || !WIDGET_CHANNELS.has(String(conv.channel || '').toLowerCase())) ? { channel: 'widget' } : {}),
     }).eq('id', threadId)
 
     // Spam and inappropriate messages (lib/conversation-protection): checked

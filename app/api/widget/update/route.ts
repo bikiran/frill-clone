@@ -1,4 +1,4 @@
-import { visitorConversation } from '@/lib/widget-access'
+import { visitorConversation, stillInChat } from '@/lib/widget-access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { clickRefFromVisit } from '@/lib/link-channels'
@@ -89,6 +89,8 @@ export async function POST(req: NextRequest) {
       if (!loc) { delete patch.assigned_location_id; delete patch.assigned_auto }
     }
     if ('assigned_auto' in patch) patch.assigned_auto = !!patch.assigned_auto
+    // They texted or emailed since: replies go there, not to the open page.
+    if ('page_seen_at' in patch && !(await stillInChat(db, conv.id))) delete patch.page_seen_at
     if (Object.keys(patch).length === 0) {
       return NextResponse.json({ ok: true, skipped: true })
     }

@@ -14,6 +14,7 @@ import { notifyCompany } from '@/lib/notify'
 import type { ActionContext, ActionDef, ActionResult, JsonSchema, PolicyLimits } from './types'
 import { AUTO_TOPICS } from './pilot'
 import { serviceWindow } from '@/lib/whatsapp-core'
+import { answerableFrom } from '@/lib/widget-access'
 import { findCustomerOrders, checkOrderStatus } from './order-actions'
 import { getBusinessHours } from './business-actions'
 import { getReview, replyToReviewAction } from './review-actions'
@@ -63,15 +64,19 @@ const getConversation: ActionDef = {
     if (!ctx.conversationId) return { ok: true, data: { conversation: null, note: 'This run has no conversation.' } }
     const limit = Math.min(Math.max(Number(args?.limit) || 20, 1), 40)
     const [{ data: conv }, { data: msgs }] = await Promise.all([
-      ctx.db.from('conversations').select('id, channel, status, contact_id, assigned_name, sms_number, created_at').eq('company_id', ctx.companyId).eq('id', ctx.conversationId).maybeSingle(),
-      ctx.db.from('messages').select('sender_type, sender_name, content, is_internal, is_ai, created_at').eq('conversation_id', ctx.conversationId).order('created_at', { ascending: false }).limit(limit),
+      ctx.db.from('conversations').select('id, company_id, channel, status, contact_id, visitor_id, assigned_name, sms_number, created_at').eq('company_id', ctx.companyId).eq('id', ctx.conversationId).maybeSingle(),
+      ctx.db.from('messages').select('sender_type, sender_id, sender_name, content, is_internal, is_ai, created_at, metadata, delivery_channel, message_type, message_payload, attachments').eq('conversation_id', ctx.conversationId).order('created_at', { ascending: false }).limit(limit),
     ])
     if (!conv) return { ok: false, error: 'Conversation not found' }
-    const messages = (msgs || []).reverse().filter((m: any) => !m.is_internal).map((m: any) => ({
+    // In a website chat, not the texts and emails on the same conversation:
+    // whoever is in the chat may not be who sent them (lib/chat-visible).
+    const all = (msgs || []).reverse().filter((m: any) => !m.is_internal)
+    const readable = await answerableFrom<any>(ctx.db, conv, all, all.length > 0 && (msgs || []).length === limit)
+    const messages = readable.map((m: any) => ({
       from: m.sender_type === 'visitor' ? 'customer' : m.sender_type === 'agent' ? (m.is_ai ? 'ai' : 'staff') : 'system',
       text: String(m.content || '').slice(0, 1500), at: m.created_at,
     }))
-    return { ok: true, data: { conversation: { id: conv.id, channel: conv.channel, status: conv.status, assignedTo: conv.assigned_name || null }, messages } }
+    return { ok: true, data: { conversation: { id: conv.id, channel: conv.channel, status: conv.status, assignedTo: conv.assigned_name || null }, messages, ...(readable.length < all.length ? { note: 'Some texts or emails on this conversation are left out: whoever is in the website chat may not be who sent them. If they ask about those, hand over to a person.' } : {}) } }
   },
 }
 

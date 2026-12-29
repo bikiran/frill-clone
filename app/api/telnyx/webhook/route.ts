@@ -350,6 +350,9 @@ export async function POST(req: NextRequest) {
           is_unread: true,
           // Inbound text ⇒ this is an SMS conversation now, whatever it started as.
           channel: 'sms',
+          // And replies go by text, even with a website chat still open: the
+          // number is only what its visitor typed (lib/chat-visible).
+          page_seen_at: null,
           // And it continues by text: texting goes on (upload links and the like
           // are texted), replacing a "continue by text" box the customer left
           // unticked in a web chat. Not for a STOP, and only when the thread's

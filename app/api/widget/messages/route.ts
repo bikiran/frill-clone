@@ -46,8 +46,8 @@ export async function GET(req: NextRequest) {
     const conv = await visitorConversation(req, db, companyId, conversationId)
     if (!conv) return NextResponse.json({ messages: [], error: 'not_your_chat' }, { status: 403 })
 
-    // Never staff-only notes; and in a conversation their chat was merged into,
-    // only the chat and what came after.
+    // Only what was said in the chat: never the customer's texts and emails, or
+    // staff-only notes.
     const messages = await visitorMessages(db, conv, since)
     if (!messages) return NextResponse.json({ messages: [] }, { status: 500 })
     return NextResponse.json({ messages })

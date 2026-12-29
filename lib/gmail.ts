@@ -633,6 +633,8 @@ export async function syncGmailChannel(
       await db.from('conversations').update({
         status: 'open', is_unread: true,
         email_channel_id: channel.id,
+        // Replies go by email, even with a website chat still open (lib/chat-visible).
+        page_seen_at: null,
         unread_count: (conv.unread_count || 0) + 1,
         last_message: preview, last_message_at: new Date().toISOString(),
       }).eq('id', conv.id)

@@ -319,6 +319,8 @@ export async function POST(req: NextRequest) {
             // showing an SMS badge on it. Symmetry: whoever the customer last
             // used owns the label.
             channel: platform,
+            // Replies go there, even with a website chat still open (lib/chat-visible).
+            page_seen_at: null,
             last_message: preview.slice(0, 200), last_message_at: new Date().toISOString(), last_customer_activity_at: new Date().toISOString(),
           }).eq('id', conv.id)
         } : null

@@ -1,4 +1,4 @@
-import { chatKeyFor } from '@/lib/widget-access'
+import { chatKeyFor, stillInChat } from '@/lib/widget-access'
 import { liveConversation } from '@/lib/same-customer'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
@@ -147,8 +147,9 @@ export async function POST(req: NextRequest) {
           page_title: page.title || null,
           last_message_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
-          // On the page right now: replies stay in the live chat.
-          page_seen_at: new Date().toISOString(),
+          // On the page right now: replies stay in the live chat. Not while their
+          // latest message is a text or an email; writing in the chat does it then.
+          ...(await stillInChat(db, live.id) ? { page_seen_at: new Date().toISOString() } : {}),
         }
         if (phone && !merged) update.sms_number = phone
         if (pageHistory.length) update.page_history = pageHistory
@@ -185,7 +186,7 @@ export async function POST(req: NextRequest) {
           status: 'open', is_unread: true,
           page_url: page.url || null, page_title: page.title || null,
           last_message_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-          page_seen_at: new Date().toISOString(),
+          ...(await stillInChat(db, thread!) ? { page_seen_at: new Date().toISOString() } : {}),
         }).eq('id', thread)
         conv = prior[0]
       }
