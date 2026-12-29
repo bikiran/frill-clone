@@ -279,6 +279,7 @@ export default function PrextyIntegration() {
               {[
                 'Colvy checks the key against Prexty’s live customers API.',
                 'Each customer’s spend and order history show in their chat.',
+                'When a customer is added in Prexty, or their name, email, mobile, company or address is changed there, their contact here is updated too. The customer isn’t messaged.',
                 'Add the order webhook to Prexty and new orders land in the right conversation, matched by email or phone, with the outlet shown.',
                 'Paste the same webhook address into Prexty (Integrated Apps, then Colvy) and the register gets a Text receipt button: the customer is texted a link to their receipt from your business number.',
                 'With it in Prexty, orders from your Prexty online store come in like WooCommerce or Shopify orders: in the customer’s conversation and on Orders, with an alert, and Order Automation texts them as the order is paid, dispatched or collected.',
