@@ -114,8 +114,8 @@ export async function POST(req: NextRequest) {
       // nothing of its own to try; otherwise the order's own reason does.
       if (again?.sent || again?.deferredUntil || (!phone && !email)) result = again
     }
-    // How it really went: sent (texted, emailed, or seen in the open chat), a
-    // text held for sending hours, or nothing at all. The thread row, the
+    // How it really went: sent (texted or emailed), a text
+    // held for sending hours, or nothing at all. The thread row, the
     // timeline and the answer below each say which, instead of always "sent".
     const held = !result?.sent && !!result?.deferredUntil
     const notSent = !result?.sent && !held

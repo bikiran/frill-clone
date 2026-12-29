@@ -49,8 +49,6 @@ export default function OrderAutomationSettings() {
   const [businessName, setBusinessName] = useState('')
   const [doa, setDoa] = useState<Record<string, string>>({})
   const [reviewUrl, setReviewUrl] = useState('')
-  const [alsoSms, setAlsoSms] = useState(false)
-  const [alsoEmail, setAlsoEmail] = useState(false)
   const [sendBy, setSendBy] = useState<'auto' | 'sms' | 'email'>('auto')
   const [webhookUrl, setWebhookUrl] = useState('')
   const [cart, setCart] = useState<CartRecoverySettings>(() => resolveCartRecovery(null))
@@ -76,8 +74,6 @@ export default function OrderAutomationSettings() {
       setMessages(withCompletedFallbacks(msgs))
       setDoa(cfg.doa || {})
       setReviewUrl(cfg.review_url || '')
-      setAlsoSms(!!cfg.also_sms)
-      setAlsoEmail(!!cfg.also_email)
       setSendBy(cfg.channel === 'sms' || cfg.channel === 'email' ? cfg.channel : 'auto')
     })()
     if (typeof window !== 'undefined') {
@@ -97,7 +93,7 @@ export default function OrderAutomationSettings() {
     const toSave = { ...messages }
     if (toSave.completed !== undefined) for (const k of ['completed_no_tracking', 'completed_pickup']) toSave[k] ??= DEFAULT_ORDER_MESSAGES[k]
     await (supabase as any).from('companies').update({
-      order_chat_automation: { ...loadedCfg.current, enabled, review_url: reviewUrl, messages: toSave, also_sms: alsoSms, also_email: alsoEmail, channel: sendBy, doa, cart_recovery },
+      order_chat_automation: { ...loadedCfg.current, enabled, review_url: reviewUrl, messages: toSave, channel: sendBy, doa, cart_recovery },
     }).eq('id', companyId)
     loadedCfg.current = { ...loadedCfg.current, cart_recovery }
     setCart(cart_recovery)
@@ -149,18 +145,10 @@ export default function OrderAutomationSettings() {
 
           <div className="st-sec">
             <h2 style={S.h2}>How order messages are sent</h2>
-            <p style={{ ...S.hint, marginBottom: 12 }}>The message always posts into the customer's conversation. If they aren't on live chat right now, it's also sent to them so they actually see it.</p>
+            <p style={{ ...S.hint, marginBottom: 12 }}>Every message is sent to the customer by text or email, and kept in their conversation for your team. Your website chat doesn’t show it, because anyone can open a chat with a customer’s email.</p>
             <ChannelPicker value={sendBy} onChange={setSendBy}
               autoDesc="If the customer has messaged you before, the channel they last used. If they haven’t, email when you have their address (what customers expect for order updates), otherwise SMS." />
             <p style={{ ...S.hint, marginTop: 10 }}>Texts are only sent 9am to 8pm. Outside those hours the message goes by email, or the text waits until 9am if there’s no email.</p>
-          </div>
-
-          <div className="st-sec">
-            <h2 style={S.h2}>Also notify the customer directly</h2>
-            <p style={{ ...S.hint, marginBottom: 12 }}>These send a copy even when the customer is on live chat.</p>
-            <ToggleRow title="Also send as SMS" desc="Requires a Colvy number and the customer's mobile. Standard SMS rates apply." checked={alsoSms} onChange={setAlsoSms} />
-            <div style={{ height: 10 }} />
-            <ToggleRow title="Also send as email" desc="Sent from your verified Colvy email domain to the order's email address." checked={alsoEmail} onChange={setAlsoEmail} />
           </div>
 
           <div className="st-sec">

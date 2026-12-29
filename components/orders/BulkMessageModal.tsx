@@ -175,7 +175,7 @@ export default function BulkMessageModal({ companyId, orderIds, senderName, acce
 
   const failed = results.filter(r => r.status === 'failed')
   const count = (s: Result['status'] | Result['status'][]) => results.filter(r => (Array.isArray(s) ? s : [s]).includes(r.status)).length
-  const howSent = (r: Result) => r.channel === 'sms' ? 'Texted' : r.channel === 'email' ? 'Emailed' : r.channel === 'live_chat' ? 'In website chat' : r.status === 'already' ? 'Already sent' : ''
+  const howSent = (r: Result) => r.channel === 'sms' ? 'Texted' : r.channel === 'email' ? 'Emailed' : r.status === 'already' ? 'Already sent' : ''
 
   const btn = (primary = false): React.CSSProperties => ({
     padding: '9px 16px', borderRadius: 10, fontSize: 13.5, fontWeight: 700, cursor: 'pointer',

@@ -3,7 +3,7 @@ import { posSaleInfo, posColumns, missingPosColumns, withoutPosColumns, orderDet
 import { customerNoticeHeld } from '@/lib/order-notify'
 import { wooWebhookTrust } from '@/lib/woo-webhook'
 import { NextRequest, NextResponse } from 'next/server'
-import { deliverAutomatedMessage } from '@/lib/channel-fallback'
+import { deliverAutomatedMessage, recordDelivery } from '@/lib/channel-fallback'
 import { linkContactIdentity, linkedContacts } from '@/lib/identity'
 import { createClient } from '@supabase/supabase-js'
 import { attributeOrderToLinks } from '@/lib/link-attribution'
@@ -644,30 +644,12 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
   // agent's unread badge before).
   await db.from('conversations').update({ last_message: body, last_message_at: new Date().toISOString() }).eq('id', conv.id)
 
-  // Optional direct notification: SMS and/or email (only with the automation msg).
   const origin = process.env.NEXT_PUBLIC_SITE_URL || 'https://colvy.com'
-  // Deliver where the customer will actually see it.
-  //
-  // A thread message is only "delivered" if they're sitting on the site with
-  // the widget open. If they've closed the tab, it goes to SMS (then email) so
-  // the confirmation actually reaches them. When the business has explicitly
-  // ticked "also send by SMS/email", it's sent regardless — they want the
-  // customer to have a copy either way.
-  // Delivery rule:
-  //   - On live chat right now → the thread message is enough.
-  //   - Not on live chat → SMS (then email) so it actually reaches them,
-  //     whether or not "also send" was ticked. An order confirmation the
-  //     customer never sees is the failure we're avoiding.
-  //   - "Also send" ticked → send the copy even if they ARE on live chat.
-  const forceCopy = !!(cfg.also_sms || cfg.also_email)
   try {
     const delivery = await deliverAutomatedMessage({
       companyId,
       conversationId: conv.id,
       text: body,
-      // Always give it the phone — the helper only uses it when the customer
-      // isn't watching live chat (or when forced). Previously this was nulled
-      // unless "also send SMS" was on, so anyone off live chat got nothing.
       // Fall back to the linked contact's stored mobile if the order's billing
       // phone is blank, so an SMS-only customer still gets reached.
       phone: phone || contact?.phone || null,
@@ -685,40 +667,16 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
       senderName: businessName,
       subject: `Update on your order #${order.number || order.id}`,
       origin,
-      force: forceCopy,
       db,
     })
     console.log('[Order automation] delivery', {
       order: order.number || order.id,
       status,
-      onLiveChat: delivery.onLiveChat,
       via: delivery.channel,
       sent: delivery.sent,
     })
 
-    // Tag the thread message with the channel it actually went out on. The row
-    // defaults to 'chat', so without this an order update sent by SMS still
-    // showed "Live Chat" in the timeline — confusing when the whole
-    // conversation has been over SMS. Only when it went, or a text is held
-    // for sending hours.
-    const held = !delivery.sent && !!delivery.deferredUntil
-    if (autoMsg?.id && (delivery.sent || held) && (delivery.channel === 'sms' || delivery.channel === 'email')) {
-      try {
-        await db.from('messages')
-          .update({ delivery_channel: delivery.channel })
-          .eq('id', autoMsg.id)
-      } catch {}
-    }
-    // Held, or nothing went and they aren't on the chat to see it: say so on
-    // the row. Merged, so order_automation (the hourly limit above) stays.
-    const flags = held ? { deferred_until: delivery.deferredUntil }
-      : !delivery.sent && !delivery.onLiveChat ? { delivery_failed: true, delivery_error: delivery.error || null } : null
-    if (autoMsg?.id && flags) {
-      try {
-        const { data: row } = await db.from('messages').select('metadata').eq('id', autoMsg.id).maybeSingle()
-        if (row) await db.from('messages').update({ metadata: { ...(row.metadata || {}), ...flags } }).eq('id', autoMsg.id)
-      } catch {}
-    }
+    await recordDelivery(db, autoMsg?.id, delivery)
   } catch (e) {
     console.error('[Order automation] delivery failed', e)
   }

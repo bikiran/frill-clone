@@ -86,7 +86,7 @@ export async function sendAiReply(db: any, opts: {
     }
     if (!phone) return { ok: false, error: 'No phone number to text the reply to', channel: 'sms' }
     const origin = (process.env.NEXT_PUBLIC_SITE_URL || 'https://colvy.com').replace(/\/$/, '')
-    const sent = await deliverAutomatedMessage({ companyId, conversationId: conv.id, text, phone, senderName: businessName, origin, force: true, db })
+    const sent = await deliverAutomatedMessage({ companyId, conversationId: conv.id, text, phone, senderName: businessName, origin, db })
     if (!sent.sent) return { ok: false, error: sent.error || 'The SMS could not be sent', channel: 'sms' }
     channel = 'sms'
   }

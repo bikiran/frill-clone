@@ -13,7 +13,7 @@
 
 import { liveConversation } from '@/lib/same-customer'
 import { upsertOrderLine } from '@/lib/order-line'
-import { deliverAutomatedMessage } from '@/lib/channel-fallback'
+import { deliverAutomatedMessage, recordDelivery } from '@/lib/channel-fallback'
 import { linkContactIdentity, linkedContacts } from '@/lib/identity'
 import { attributeOrderToLinks } from '@/lib/link-attribution'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
@@ -362,23 +362,9 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
         newCustomerDefault: 'email', sendingHours: true,
         senderName: businessName, subject: kind === 'tracking_update' ? `Tracking for your order #${o.number}` : `Update on your order #${o.number}`,
         origin: process.env.NEXT_PUBLIC_SITE_URL || 'https://colvy.com',
-        force: !!(cfg.also_sms || cfg.also_email), db,
+        db,
       })
-      // 'sms' / 'email' only when it went, or a text is held for sending hours.
-      const held = !delivery.sent && !!delivery.deferredUntil
-      if (autoMsg?.id && (delivery.sent || held) && (delivery.channel === 'sms' || delivery.channel === 'email')) {
-        try { await db.from('messages').update({ delivery_channel: delivery.channel }).eq('id', autoMsg.id) } catch {}
-      }
-      // Held, or nothing went and they aren't on the chat to see it: say so on
-      // the row. Merged, so order_automation (the hourly limit above) stays.
-      const flags = held ? { deferred_until: delivery.deferredUntil }
-        : !delivery.sent && !delivery.onLiveChat ? { delivery_failed: true, delivery_error: delivery.error || null } : null
-      if (autoMsg?.id && flags) {
-        try {
-          const { data: row } = await db.from('messages').select('metadata').eq('id', autoMsg.id).maybeSingle()
-          if (row) await db.from('messages').update({ metadata: { ...(row.metadata || {}), ...flags } }).eq('id', autoMsg.id)
-        } catch {}
-      }
+      await recordDelivery(db, autoMsg?.id, delivery)
     } catch (e) { console.error('[order automation] delivery failed', e) }
   }
 

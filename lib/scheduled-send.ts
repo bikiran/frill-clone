@@ -57,7 +57,9 @@ export async function deliverScheduled(db: any, base: string, sm: any): Promise<
       let to: string | null = conv.sms_number || null
       if (conv.contact_id) {
         const { data: ct } = await db.from('contacts').select('phone').eq('id', conv.contact_id).maybeSingle()
-        to = to || ct?.phone || null
+        // A conversation that began as a website chat has the number its visitor
+        // typed, who may not be this customer.
+        to = (conv.visitor_id ? ct?.phone || to : to || ct?.phone) || null
       }
       if (!to) return { ok: false, error: 'no phone number on this conversation' }
       const r = await fetch(`${base}/api/telnyx/sms/send`, {
@@ -113,7 +115,7 @@ export async function deliverScheduled(db: any, base: string, sm: any): Promise<
       } else if (to) {
         const r = await fetch(`${base}/api/telnyx/sms/send`, {
           method: 'POST', headers: internalHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ companyId: conv.company_id, conversationId: conv.id, to, text: content, senderName: agentName }),
+          body: JSON.stringify({ companyId: conv.company_id, conversationId: conv.id, to, text: content, senderName: agentName, fromPerson: true }),
         })
         res = r.ok ? { ok: true } : { ok: false, error: (await r.json().catch(() => ({})))?.error || `sms ${r.status}` }
       }

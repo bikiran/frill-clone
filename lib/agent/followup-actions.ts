@@ -163,7 +163,7 @@ export async function sendFollowup(db: any, companyId: string, input: any, raw: 
   const d = await deliverAutomatedMessage({
     companyId, conversationId: opp.conv.id, text, phone: r.contact?.phone || null, email: r.contact?.email || null,
     preferChannel: r.contact?.phone ? 'sms' : 'email', senderName: business, subject: `Following up from ${business}`,
-    origin: (process.env.NEXT_PUBLIC_SITE_URL || 'https://colvy.com').replace(/\/$/, ''), force: true, db,
+    origin: (process.env.NEXT_PUBLIC_SITE_URL || 'https://colvy.com').replace(/\/$/, ''), db,
   })
   if (!d.sent) return { ok: false, error: d.error || 'Not delivered.' }
   await db.from('messages').insert({ conversation_id: opp.conv.id, company_id: companyId, sender_type: 'agent', sender_name: business, content: text, message_type: 'text', is_ai: true, is_read: true, delivery_channel: d.channel, metadata: meta })

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { requireCompanyAccess } from '@/lib/company-access'
+import { deliverAutomatedMessage, recordDelivery } from '@/lib/channel-fallback'
 
 export const dynamic = 'force-dynamic'
 
@@ -227,17 +228,32 @@ export async function POST(req: NextRequest) {
           missed: 'We tried to deliver but couldn\'t reach you. We\'ll be in touch to rebook.',
         }
         const text = note || MESSAGES[status] || `Delivery status: ${status}`
-        const { data: company } = await db.from('companies').select('name').eq('id', companyId).maybeSingle()
+        const [{ data: company }, { data: conv }] = await Promise.all([
+          db.from('companies').select('name').eq('id', companyId).maybeSingle(),
+          db.from('conversations').select('*').eq('id', event.conversation_id).eq('company_id', companyId).maybeSingle(),
+        ])
+        const contactId = event.contact_id || conv?.contact_id
+        const { data: contact } = contactId
+          ? await db.from('contacts').select('phone, email').eq('id', contactId).eq('company_id', companyId).maybeSingle()
+          : { data: null }
 
-        await db.from('messages').insert({
+        const { data: msg } = await db.from('messages').insert({
           conversation_id: event.conversation_id, company_id: companyId,
           sender_type: 'agent', sender_name: company?.name || 'Support',
           content: text, message_type: 'text',
           metadata: { auto: true, delivery_update: true, status },
-        })
+        }).select('id').maybeSingle()
         await db.from('conversations').update({
           last_message: text.slice(0, 200), last_message_at: new Date().toISOString(),
         }).eq('id', event.conversation_id)
+        // The thread is only the record: it reaches them by text or email.
+        await recordDelivery(db, msg?.id, await deliverAutomatedMessage({
+          companyId, conversationId: event.conversation_id, text,
+          phone: contact?.phone || conv?.sms_number || null, email: contact?.email || null,
+          preferChannel: 'auto', newCustomerDefault: 'email', sendingHours: true, threadMessageId: msg?.id || null,
+          senderName: company?.name || 'Support', subject: 'Your delivery',
+          origin: process.env.NEXT_PUBLIC_SITE_URL || 'https://colvy.com', db,
+        }))
       }
 
       return NextResponse.json({ ok: true })
