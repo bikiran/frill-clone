@@ -10,6 +10,7 @@ import { useSearchParams } from 'next/navigation'
 import { Suspense } from 'react'
 import { supabase } from '@/lib/supabase'
 import { widgetChannelName } from '@/lib/chat-broadcast'
+import { claimAnswers } from '@/lib/claim-form'
 import ImageViewer from '@/components/ImageViewer'
 import { getRelativeTime } from '@/lib/time-utils'
 import WidgetBoost, { trackAnnouncementView } from '@/components/announcements/WidgetBoost'
@@ -378,6 +379,7 @@ function WidgetContent() {
           setChatConvId(parsed.convId)
           setChatName(parsed.name)
           setChatEmail(parsed.email || '')
+          setChatMobile(parsed.phone || '')
           setChatStep('chat')
           // History is NOT fetched here. This effect runs on `slug`, before
           // /api/widget-data has returned the company, and the saved session
@@ -1946,7 +1948,7 @@ function WidgetContent() {
                         setChatConvId(conv.id)
                         // Persist so a page reload restores this chat
                         try {
-                          localStorage.setItem(`colvy-chat-${slug}`, JSON.stringify({ convId: conv.id, chatKey: chatAuth.key, name: chatName, email: chatEmail, companyId: company?.id || null }))
+                          localStorage.setItem(`colvy-chat-${slug}`, JSON.stringify({ convId: conv.id, chatKey: chatAuth.key, name: chatName, email: chatEmail, phone: chatMobile, companyId: company?.id || null }))
                         } catch {}
                         // Insert a system greeting
                         await fetch('/api/widget/message', {
@@ -2183,7 +2185,7 @@ function WidgetContent() {
                           )}
                           {/* Interactive poll/survey/form */}
                           {['poll', 'survey', 'form'].includes(msg.message_type) && msg.message_payload && (
-                            <WidgetInteractive msg={msg} companyId={company?.id} conversationId={chatConvId} respondent={chatName} accentColor={accentColor} />
+                            <WidgetInteractive msg={msg} companyId={company?.id} conversationId={chatConvId} respondent={chatName} visitor={{ name: chatName, email: chatEmail, phone: chatMobile }} accentColor={accentColor} />
                           )}
                           {/* React + reply actions (only on messages that have an id) */}
                           {msg.id && (
@@ -2524,7 +2526,7 @@ function WidgetContent() {
     </div>
   )
 }
-function WidgetInteractive({ msg, companyId, conversationId, respondent, accentColor }: any) {
+function WidgetInteractive({ msg, companyId, conversationId, respondent, visitor, accentColor }: any) {
   const [done, setDone] = React.useState(false)
   // Shown under the card when an answer couldn't be saved, so a refused or
   // failed tap doesn't just do nothing.
@@ -2580,20 +2582,10 @@ function WidgetInteractive({ msg, companyId, conversationId, respondent, accentC
         }
       } catch {}
 
-      // Pre-fill fields when the smart trigger supplied known customer details.
-      if (data && payload.prefill && (kind === 'form' || kind === 'survey')) {
-        const qs = data.questions || data.options || []
-        const pf = payload.prefill
-        const init: any = {}
-        qs.forEach((q: any, i: number) => {
-          const label = (q.title || q.label || q.question || '').toLowerCase()
-          const qId = q.id || String(i)
-          if (label.includes('first name') && pf.first_name) init[qId] = pf.first_name
-          else if (label.includes('last name') && pf.last_name) init[qId] = pf.last_name
-          else if ((label.includes('full name') || label === 'name') && (pf.first_name || pf.last_name)) init[qId] = `${pf.first_name || ''} ${pf.last_name || ''}`.trim()
-          else if (label.includes('email') && pf.email) init[qId] = pf.email
-          else if (label.includes('phone') && pf.phone) init[qId] = pf.phone
-        })
+      // The claim form starts with what this visitor typed to open the chat,
+      // never the saved contact's details (lib/claim-form).
+      if (payload.prefill && kind === 'form') {
+        const init = claimAnswers(data.questions || data.options, visitor)
         if (Object.keys(init).length) setAnswers((a: any) => ({ ...init, ...a }))
       }
     })()
@@ -2718,10 +2710,11 @@ function WidgetInteractive({ msg, companyId, conversationId, respondent, accentC
                     })}
                   </div>
                 ) : (q.type === 'long_text') ? (
-                  <textarea onChange={e => setA(e.target.value)} rows={3} placeholder={q.placeholder || 'Type your answer…'}
+                  <textarea value={answers[qId] ?? ''} onChange={e => setA(e.target.value)} rows={3} placeholder={q.placeholder || 'Type your answer…'}
                     style={{ width: '100%', padding: '9px 10px', borderRadius: 8, border: '1px solid #e5e5e5', fontSize: 13, boxSizing: 'border-box', resize: 'vertical' }} />
                 ) : (
                   <input
+                    value={answers[qId] ?? ''}
                     onChange={e => setA(e.target.value)}
                     placeholder={q.placeholder || (q.type === 'email' ? 'you@email.com' : q.type === 'phone' ? '04XX XXX XXX' : 'Type your answer…')}
                     style={{ width: '100%', padding: '9px 10px', borderRadius: 8, border: '1px solid #e5e5e5', fontSize: 13, boxSizing: 'border-box' }} />

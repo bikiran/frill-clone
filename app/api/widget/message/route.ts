@@ -178,7 +178,7 @@ export async function POST(req: NextRequest) {
       }).catch(() => {})
       after(async () => {
         await Promise.all([
-          content ? post('/api/inbox/smart-trigger', { conversationId: threadId, text: content }) : null,
+          content ? post('/api/inbox/smart-trigger', { conversationId: threadId, text: content, name: (body.senderName || '').toString().slice(0, 120) }) : null,
           content ? post('/api/inbox/keyword-reply', { conversationId: threadId, text: content, companyId }) : null,
           post('/api/ai/reply', { conversationId: threadId, companyId }),
           post('/api/inbox/auto-reply', { conversationId: threadId }),
