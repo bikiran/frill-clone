@@ -16,6 +16,7 @@
 import { sendAiReply } from '@/lib/ai-live-reply'
 import { internalHeaders } from '@/lib/internal-call'
 import { sendWhatsApp } from '@/lib/whatsapp'
+import { isWebsiteChat } from '@/lib/widget-access'
 
 const origin = () => (process.env.NEXT_PUBLIC_SITE_URL || 'https://colvy.com').replace(/\/$/, '')
 
@@ -35,7 +36,7 @@ export async function sendAgentMessage(db: any, opts: {
   const raw = String(opts.text || '').trim()
   if (!raw) return { ok: false, error: 'Nothing to send.' }
   const [{ data: conv }, { data: co }] = await Promise.all([
-    db.from('conversations').select('id, channel, sms_number, contact_id, company_id').eq('id', opts.conversationId).eq('company_id', opts.companyId).maybeSingle(),
+    db.from('conversations').select('id, channel, sms_number, contact_id, company_id, visitor_id').eq('id', opts.conversationId).eq('company_id', opts.companyId).maybeSingle(),
     db.from('companies').select('name').eq('id', opts.companyId).maybeSingle(),
   ])
   if (!conv) return { ok: false, error: 'Conversation not found.' }
@@ -49,12 +50,15 @@ export async function sendAgentMessage(db: any, opts: {
       runChannel = run?.input?.channel ? String(run.input.channel) : null
     } catch { /* fall back to the conversation's channel */ }
   }
-  const channel = String((opts.channel || runChannel) === 'email' ? 'email' : (conv.channel || 'chat'))
+  // …and a text by text, though they've written in the website chat since: it
+  // may say what only the customer should read (lib/chat-identity).
+  const asked = opts.channel || runChannel
+  const channel = asked === 'email' ? 'email' : asked === 'sms' && isWebsiteChat(conv) ? 'sms' : String(conv.channel || 'chat')
   const businessName = co?.name || 'Us'
   const text = raw.slice(0, channel === 'email' ? 4000 : 1600)   // an email can say a little more
 
   if (['sms', 'widget', 'chat'].includes(channel)) {
-    return sendAiReply(db, { conv, companyId: opts.companyId, businessName, text, meta })
+    return sendAiReply(db, { conv: { ...conv, channel }, companyId: opts.companyId, businessName, text, meta })
   }
   if (channel === 'whatsapp') {
     const r = await sendWhatsApp(db, { companyId: opts.companyId, conversationId: conv.id, text, senderName: businessName, sentBy: meta.agent_name, isAi: true, metadata: meta })

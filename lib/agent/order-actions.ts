@@ -3,8 +3,8 @@
 // Unlike the staff assistant's search_orders (which searches every order), these
 // only ever return orders that belong to the person in the conversation:
 //   • verified / probable customer → their own orders (contact, email or phone)
-//   • unknown customer → only an order whose number AND email or phone match
-//     what they told us. A mismatch says "couldn't match", never whether the
+//   • unknown customer, and anyone in a website chat (lib/chat-identity) →
+//     only an order whose number AND email or phone match what they told us. A mismatch says "couldn't match", never whether the
 //     order exists.
 
 import { getOrderTracking } from '@/lib/tracking'
@@ -21,7 +21,7 @@ const cleanNum = (s: any) => String(s || '').replace(/^#/, '').trim()
 const ORDER_COLS = 'id, order_number, status, payment_status, fulfilment_status, total, currency, order_date, created_at, customer_name, customer_email, customer_phone, customer_phone_norm, contact_id, shipping_address, sales_channel, carrier, tracking_number, tracking_url, shipped_at, delivered_at, store_location_id'
 
 async function contactOf(ctx: ActionContext) {
-  if (!ctx.contactId) return null
+  if (!ctx.contactId || ctx.customerVerification === 'unknown') return null
   const { data } = await ctx.db.from('contacts').select('id, name, email, phone').eq('company_id', ctx.companyId).eq('id', ctx.contactId).maybeSingle()
   return data || null
 }
@@ -58,7 +58,7 @@ export const findCustomerOrders: ActionDef = {
   category: 'read', risk: 'low', maxAutonomy: 'autonomous', customerSafe: true,
   async run(ctx, args) {
     const num = cleanNum(args?.orderNumber)
-    const contact = ctx.customerVerification !== 'unknown' ? await contactOf(ctx) : null
+    const contact = await contactOf(ctx)
 
     if (contact) {
       const conds = [`contact_id.eq.${contact.id}`]
@@ -76,15 +76,18 @@ export const findCustomerOrders: ActionDef = {
     }
 
     // Not identified: order number + a matching email or phone.
-    const email = lc(args?.email), phone = digits9(args?.phone)
-    if (!num || (!email && phone.length < 8)) {
-      return { ok: true, data: { orders: [], needs: 'Ask the customer for their order number and the email or phone number they ordered with.' } }
+    // In a website chat, also the email and mobile they gave when they opened it.
+    const emails = [args?.email, ctx.visitor?.email].map(lc).filter(Boolean)
+    const phones = [args?.phone, ctx.visitor?.phone].map(digits9).filter(p => p.length >= 8)
+    if (!num || (!emails.length && !phones.length)) {
+      return { ok: true, data: { orders: [], needs: emails.length || phones.length ? 'Ask the customer for their order number.' : 'Ask the customer for their order number and the email or phone number they ordered with.' } }
     }
+    const byEmail = (o: any) => emails.includes(lc(o.customer_email))
     const { data } = await ctx.db.from('orders').select(ORDER_COLS).eq('company_id', ctx.companyId).eq('order_number', num).limit(3)
-    const match = (data || []).find((o: any) => (email && lc(o.customer_email) === email) || (phone.length >= 8 && (o.customer_phone_norm === phone || digits9(o.customer_phone) === phone)))
-    if (!match) return { ok: true, data: { orders: [], note: 'Couldn’t match that order number with those details. Ask the customer to double-check, or escalate.' } }
+    const match = (data || []).find((o: any) => byEmail(o) || phones.includes(o.customer_phone_norm) || phones.includes(digits9(o.customer_phone)))
+    if (!match) return { ok: true, data: { orders: [], note: 'Couldn’t match that order number with those details. Ask the customer to double-check it, and the email or phone they ordered with, or escalate.' } }
     proven(ctx).add(match.id)
-    return { ok: true, data: { orders: [summary(match)], matchedBy: email ? 'order number + email' : 'order number + phone' } }
+    return { ok: true, data: { orders: [summary(match)], matchedBy: byEmail(match) ? 'order number + email' : 'order number + phone' } }
   },
 }
 

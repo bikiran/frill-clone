@@ -41,6 +41,12 @@ export function lastSaidInChat(newest: any[]): boolean {
   return !!last && !fromElsewhere(last)
 }
 
+/** Colvy's notes for the team: an order, a cart, a phone call. */
+export function teamNote(m: any): boolean {
+  const meta = m?.metadata || {}
+  return m?.sender_type === 'system' && !!(meta.abandoned_cart || meta.order_event || meta.internal || meta.call_event)
+}
+
 /**
  * The messages the chat shows, from its conversation's (oldest first).
  *   partial    earlier messages were left out, so what they were isn't known
@@ -60,9 +66,7 @@ export function chatMessages<T extends Record<string, any>>(rows: T[], o: { part
       if (elsewhere) wroteElsewhere = true
       return !elsewhere
     }
-    // Notes for the team, and phone calls.
-    const meta = m.metadata || {}
-    if (m.sender_type === 'system' && (meta.abandoned_cart || meta.order_event || meta.internal || meta.call_event)) return false
+    if (teamNote(m)) return false
     // Only what a person sends from the inbox carries a sender_id.
     const show = sentInChat(m) ? !elsewhere || !!m.sender_id : !wroteElsewhere
     if (show && m.message_type === 'media_request' && m.message_payload?.token) uploadLinks.push(String(m.message_payload.token))

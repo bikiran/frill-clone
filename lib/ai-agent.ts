@@ -13,6 +13,7 @@ import { modelFor, trackAi } from '@/lib/ai-models'
 import { memoryForPrompt, memoryBlock } from '@/lib/agent/business-memory'
 import { readStoreJson } from '@/lib/store-response'
 import { answerableFrom } from '@/lib/widget-access'
+import { chatVisitor, onlyTyped, visitorText } from '@/lib/chat-identity'
 
 const admin = () => createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -123,7 +124,7 @@ async function issueCoupon(db: any, ctx: any, req: { discount_type: string; amou
   if (shopStore) {
     try {
       await shopifyCreateDiscountCode(db, shopStore, {
-        code, amount, discountType: type === 'percent' ? 'percent' : 'fixed', email: ctx.contact?.email || null,
+        code, amount, discountType: type === 'percent' ? 'percent' : 'fixed', email: ctx.who?.email || null,
         oneTime: true, endsAt: expires.toISOString(), title: `Issued by Colvy AI — ${req.reason || 'customer enquiry'}`.slice(0, 255),
       })
       await db.from('ai_coupons').insert({
@@ -213,10 +214,10 @@ async function startDoaClaim(db: any, ctx: any, req: { order_number: string }) {
     // Matched on email or phone; when neither can be confirmed (no details on
     // file, or they differ), a person takes it from here.
     const orderEmail = (order.billing?.email || '').trim().toLowerCase()
-    const custEmail = (ctx.contact?.email || '').trim().toLowerCase()
+    const custEmail = (ctx.who?.email || '').trim().toLowerCase()
     const tail = (v: any) => String(v || '').replace(/\D/g, '').slice(-9)
     const orderPhone = tail(order.billing?.phone)
-    const custPhone = tail(ctx.contact?.phone)
+    const custPhone = tail(ctx.who?.phone)
     const emailMatch = !!custEmail && !!orderEmail && orderEmail === custEmail
     const phoneMatch = custPhone.length >= 8 && orderPhone.length >= 8 && orderPhone === custPhone
     if (!emailMatch && !phoneMatch) {
@@ -303,7 +304,7 @@ async function createDraftOrder(db: any, ctx: any, req: any) {
         await log(db, { ...base, allowed: false, blocked_reason: `Order total $${(totalCents / 100).toFixed(2)} exceeds the $${(maxCents / 100).toFixed(2)} limit` })
         return { ok: false, message: `That comes to more than I'm able to put together on my own. Let me get a colleague to finish this with you.`, handoff: true }
       }
-      const addr = { first_name: req.first_name || ctx.contact?.name?.split(' ')[0] || '', last_name: req.last_name || '', email: ctx.contact?.email || req.email || '', phone: ctx.contact?.phone || req.phone || '', address_1: req.address || '', city: req.city || '', state: req.state || '', postcode: req.postcode || '', country: 'AU' }
+      const addr = { first_name: req.first_name || ctx.who?.name?.split(' ')[0] || '', last_name: req.last_name || '', email: ctx.who?.email || req.email || '', phone: ctx.who?.phone || req.phone || '', address_1: req.address || '', city: req.city || '', state: req.state || '', postcode: req.postcode || '', country: 'AU' }
       const r: any = await shopifyCreateOrder(db, shopStore, {
         conversationId: ctx.conversationId, contactId: ctx.contact?.id || null,
         customer: { email: addr.email, first_name: addr.first_name, last_name: addr.last_name, phone: addr.phone, billing: addr, shipping: addr },
@@ -368,10 +369,10 @@ async function createDraftOrder(db: any, ctx: any, req: any) {
         status: 'pending',
         line_items: lineItems,
         billing: {
-          first_name: req.first_name || ctx.contact?.name?.split(' ')[0] || '',
+          first_name: req.first_name || ctx.who?.name?.split(' ')[0] || '',
           last_name: req.last_name || '',
-          email: ctx.contact?.email || req.email || '',
-          phone: ctx.contact?.phone || req.phone || '',
+          email: ctx.who?.email || req.email || '',
+          phone: ctx.who?.phone || req.phone || '',
           address_1: req.address || '',
           city: req.city || '',
           state: req.state || '',
@@ -496,7 +497,9 @@ export async function runAiAgent(opts: {
   }
 
   const caps = cfg.capabilities || {}
-  const ctx = { companyId, conversationId: opts.conversationId, contact, caps }
+  // In a website chat, what its visitor typed instead of the saved customer (lib/chat-identity).
+  const visitor = (await onlyTyped(db, conv, contact)) ? await chatVisitor(db, conv) : null
+  const ctx = { companyId, conversationId: opts.conversationId, contact, who: visitor || contact, caps }
 
   // From here the inbox shows "Colvy AI is writing…" live.
   await markThinking(db, opts.conversationId)
@@ -604,7 +607,7 @@ export async function runAiAgent(opts: {
   if (contact?.email) known.push(`Email: ${contact.email}`)
   if (contact?.phone) known.push(`Phone: ${contact.phone}`)
   if (contact?.address) known.push(`Address: ${contact.address}`)
-  const knownBlock = known.length
+  const knownBlock = visitor ? visitorText(visitor) : known.length
     ? `You ALREADY have these details for this customer — never ask for them again:\n${known.join('\n')}`
     : 'You have no details for this customer yet.'
 

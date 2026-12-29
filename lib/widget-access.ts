@@ -132,19 +132,20 @@ export async function stillInChat(db: SupabaseClient, conversationId: string): P
   return !error && lastSaidInChat(data || [])
 }
 
+/** Is this conversation a website chat right now? ('chat' and '' are also the channel of order and imported ones.) */
+export function isWebsiteChat(conv: { channel?: string | null; visitor_id?: string | null }): boolean {
+  const channel = String(conv.channel || '').toLowerCase()
+  return WIDGET_CHANNELS.has(channel) && (!!conv.visitor_id || !['chat', ''].includes(channel))
+}
+
 /**
  * What an automatic answer may draw on, from the conversation's messages
  * (oldest first): in a website chat only what the chat shows, or its visitor
- * could ask for the texts and be told. Colvy's own notes (sender_type 'system':
- * an order, a call) stay. Elsewhere, everything given.
+ * could ask for the rest and be told: the texts, and Colvy's notes for the team
+ * (the customer's orders, carts and calls). Elsewhere, everything given.
  */
 export async function answerableFrom<T extends Record<string, any>>(
   db: SupabaseClient, conv: { id: string; company_id: string; channel?: string | null; visitor_id?: string | null }, rows: T[], partial: boolean,
 ): Promise<T[]> {
-  const channel = String(conv.channel || '').toLowerCase()
-  // 'chat' and '' are also the channel of order and imported conversations.
-  const websiteChat = WIDGET_CHANNELS.has(channel) && (!!conv.visitor_id || !['chat', ''].includes(channel))
-  if (!websiteChat) return rows
-  const shown = new Set(await shownInChat(db, conv, rows, partial))
-  return rows.filter(m => shown.has(m) || m.sender_type === 'system')
+  return isWebsiteChat(conv) ? shownInChat(db, conv, rows, partial) : rows
 }
