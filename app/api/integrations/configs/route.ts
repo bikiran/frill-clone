@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { adminDb, destinationProblem, generalIntegration, integrationAccess, maskSecret, secretReuseProblem } from '@/lib/integration-access'
 import { normaliseEvents } from '@/lib/integrations-catalog'
-import { checkPublicUrl } from '@/lib/integration-events'
+import { checkPublicUrl, testConnection } from '@/lib/integration-events'
 import { audit } from '@/lib/activity-logging'
 
 export const dynamic = 'force-dynamic'
@@ -77,7 +77,13 @@ export async function POST(req: NextRequest) {
   if (def.id === 'slack' && config.webhook_url && !/^https:\/\/hooks\.slack\.com\//.test(config.webhook_url)) return NextResponse.json({ error: 'That isn’t a Slack incoming webhook URL (it starts with https://hooks.slack.com/).' }, { status: 400 })
   if (def.id === 'zapier' && config.webhook_url && !/^https:\/\/hooks\.zapier\.com\//.test(config.webhook_url)) return NextResponse.json({ error: 'That isn’t a Zapier catch hook URL (it starts with https://hooks.zapier.com/).' }, { status: 400 })
 
-  const allowed = def.events?.length ? def.events : null
+  // One we only read from is on as soon as its key works; say so now if it doesn't.
+  if (def.readOnly && enabled) {
+    const r = await testConnection(def.id, config)
+    if (!r.ok) return NextResponse.json({ error: r.message }, { status: 400 })
+  }
+
+  const allowed = def.readOnly ? [] : def.events?.length ? def.events : null
   const events = normaliseEvents(b.events).filter(e => !allowed || allowed.includes(e)).slice(0, 40)
   const row = { company_id: companyId, integration_id: def.id, config, enabled, events, updated_at: new Date().toISOString() }
   const { error } = await db.from('integration_configs').upsert(row, { onConflict: 'company_id,integration_id' })

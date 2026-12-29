@@ -27,7 +27,8 @@ import MediaGallery, { MediaItem } from '@/components/MediaGallery'
 import { waitlistPreview } from '@/lib/waitlist-ai'
 import { CHANNEL_NAME, IFL_CSS, Icon, isFailureToast } from '@/components/inbox/inbox-shared'
 import { useInbox } from '@/components/inbox/InboxContext'
-import { useRef } from 'react'
+import PixcastPhotos, { pixcastConnected } from '@/components/inbox/PixcastPhotos'
+import { useEffect, useRef, useState } from 'react'
 
 export default function InboxOverlays() {
   const {
@@ -61,13 +62,24 @@ export default function InboxOverlays() {
     showDeliveryPanel, showDialer, showDoa, showFilters, showInboxQR, showMediaPicker,
     showMediaRequest, showMergePicker, showPod, showProducts, showRecordSale, showSchedule,
     showScheduleMsg, showTimeline, showToast, showTracking, snoozeConv, stageQrMedia,
-    stageSelectedMedia, storyView, teamMembers, toast, togglePin, user,
+    stageGalleryItems, stageSelectedMedia, storyView, teamMembers, toast, togglePin, user,
     openOrderInPanel, storeConnected, productsConnected,
   } = useInbox()
   // A DOA claim was processed: reload the conversation (its claim note, the
   // order's new status) once the panel closes. Reloading straight away closed
   // the panel before its "Claim sorted" screen could show.
   const doaDone = useRef(false)
+  // Send from gallery: Colvy's own gallery, or Pixcast's photos when it's
+  // connected (Integrations → Pixcast). Opens on Colvy's each time.
+  const [gallerySource, setGallerySource] = useState<'colvy' | 'pixcast'>('colvy')
+  const [hasPixcast, setHasPixcast] = useState(false)
+  useEffect(() => {
+    if (!showMediaPicker || !companyId) return
+    let live = true
+    setGallerySource('colvy')
+    pixcastConnected(companyId).then(on => { if (live) setHasPixcast(on) })
+    return () => { live = false }
+  }, [showMediaPicker, companyId])
   return (
     <>
       {/* Forward media to another contact */}
@@ -851,8 +863,19 @@ export default function InboxOverlays() {
           <div onClick={e => e.stopPropagation()} style={{ width: 720, maxWidth: '92vw', height: 560, maxHeight: '86vh', background: '#fff', borderRadius: 16, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
             <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: 'var(--ink)', display: 'flex', alignItems: 'center', gap: 7 }}>{Icon.media(16)} Send from gallery</h2>
-              <button onClick={() => setShowMediaPicker(false)} style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: 'var(--slate)' }}>✕</button>
+              {hasPixcast && (
+                <div role="tablist" aria-label="Gallery" style={{ display: 'flex', gap: 2, padding: 3, borderRadius: 999, background: '#f4f4f5', marginLeft: 'auto', marginRight: 12 }}>
+                  {([['colvy', 'Colvy'], ['pixcast', 'Pixcast']] as const).map(([id, name]) => (
+                    <button key={id} type="button" role="tab" aria-selected={gallerySource === id} onClick={() => setGallerySource(id)}
+                      style={{ height: 30, padding: '0 14px', borderRadius: 999, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, background: gallerySource === id ? '#fff' : 'transparent', color: gallerySource === id ? '#18181b' : '#52525b', boxShadow: gallerySource === id ? '0 1px 3px rgba(0,0,0,.12)' : 'none' }}>
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button onClick={() => setShowMediaPicker(false)} aria-label="Close" style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: 'var(--slate)' }}>✕</button>
             </div>
+            {gallerySource === 'pixcast' && companyId ? <PixcastPhotos companyId={companyId} onAttach={stageGalleryItems} /> : (
             <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
               <div style={{ width: 170, borderRight: '1px solid var(--border)', padding: 12, overflowY: 'auto', flexShrink: 0 }}>
                 <button onClick={() => loadGalleryFolder(null)} style={folderBtnInbox(galleryFolder === null)}>All media</button>
@@ -917,6 +940,7 @@ export default function InboxOverlays() {
                 </div>
               </div>
             </div>
+            )}
           </div>
         </div>
       )}
