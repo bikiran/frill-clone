@@ -72,6 +72,9 @@ function Calculating() {
   return <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--slate)', marginLeft: 6, textTransform: 'none', letterSpacing: 0 }}>Calculating…</span>
 }
 
+/** The message and links, as one string to compare with what's saved. */
+const contentKeyOf = (message: string, attachments: unknown[]) => stableJson({ message, attachments })
+
 export default function CampaignEditorPage() {
   const router = useRouter()
   const params = useParams()
@@ -160,6 +163,8 @@ export default function CampaignEditorPage() {
   const debounce = useRef<any>(null)
   const previewReq = useRef(latestOnly())
   const savedReq = useRef(latestOnly())
+  // The message and links as last saved (contentKeyOf), to tell what isn't yet.
+  const savedContent = useRef('')
 
   useEffect(() => {
     ;(async () => {
@@ -224,6 +229,7 @@ export default function CampaignEditorPage() {
           const cp = atts.find((a: any) => a.kind === 'coupon') || null
           if (primary) { setAttachment(primary); setAttachKind(primary.kind || 'product') }
           if (cp) setCoupon(cp)
+          savedContent.current = contentKeyOf(c.message || '', [primary, cp].filter(Boolean))
           if (c.quiet_hours != null) setQuietHours(!!c.quiet_hours)
           if (c.send_local_time != null) setLocalTime(!!c.send_local_time)
           if (c.rate_per_minute) setRatePerMin(c.rate_per_minute)
@@ -367,7 +373,10 @@ export default function CampaignEditorPage() {
 
   /**
    * Move between steps. Leaving the Audience step saves it (or stays put and
-   * says what's missing), so what the later steps show is what gets sent.
+   * says what's missing), so what the later steps show is what gets sent. A
+   * draft's message and links are kept too, so going on to Review without
+   * pressing Save doesn't leave them only on this page. (Not a scheduled
+   * campaign's: what's queued changes only when they save or reschedule it.)
    */
   const goToStep = async (n: number) => {
     if (n === step) return
@@ -375,7 +384,13 @@ export default function CampaignEditorPage() {
       if (filterProblem) { setStepError(filterProblem); return }
       if (audienceDirty && !(await saveAudience())) return
     }
-    setStepError('')
+    let notKept = ''
+    if (!isEmail && campaign?.status === 'draft' && contentKey !== savedContent.current) {
+      setSaving(true)
+      try { notKept = await saveContent() } finally { setSaving(false) }
+    }
+    // It's still on the page, and scheduling or sending saves it again.
+    setStepError(notKept ? `Your message isn’t saved yet: ${notKept}` : '')
     setStep(n)
   }
 
@@ -460,20 +475,38 @@ export default function CampaignEditorPage() {
     } finally { setAiBusy(false) }
   }
 
-  const saveMessage = async () => {
+  // The link and coupon attached, as they're saved.
+  const attachments: any[] = [attachment, coupon].filter(Boolean)
+  const contentKey = contentKeyOf(message, attachments)
+
+  /** Update this campaign. Why it didn't save, or '' when it did. */
+  const updateCampaign = async (patch: Record<string, unknown>): Promise<string> => {
+    try {
+      // select: a row the database wouldn't let them change comes back as none, without an error.
+      const { data, error } = await (supabase as any).from('campaigns')
+        .update({ ...patch, updated_at: new Date().toISOString() }).eq('id', campaignId).select('id')
+      return error ? String(error.message || 'the database refused it') : data?.length ? '' : 'you may not have access to change this campaign'
+    } catch (e: any) { return String(e?.message || 'the connection dropped') }
+  }
+
+  /** Save the message with its links and offers. Why it didn't save, or ''. */
+  const saveContent = async (): Promise<string> => {
+    const why = await updateCampaign({ message, attachments, segments: renderedSms.segments, estimated_cost: cost })
+    if (!why) savedContent.current = contentKey
+    return why
+  }
+
+  /** A Save button: says when it saved, or why it couldn't. */
+  const saveWith = async (save: () => Promise<string>) => {
     if (!campaignId) return
     setSaving(true)
     try {
-      await (supabase as any).from('campaigns').update({
-        message,
-        segments: renderedSms.segments,
-        estimated_cost: cost,
-        updated_at: new Date().toISOString(),
-      }).eq('id', campaignId)
-      setSavedAt(new Date().toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' }))
-    } catch (e: any) { alertDialog('Could not save: ' + e.message) }
-    finally { setSaving(false) }
+      const why = await save()
+      if (why) { setSavedAt(''); alertDialog('Could not save: ' + why) }
+      else setSavedAt(new Date().toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' }))
+    } finally { setSaving(false) }
   }
+  const saveMessage = () => saveWith(saveContent)
 
   // ── Links & offers (step 4) ──────────────────────────────────────────────
   const searchContacts = async () => {
@@ -540,22 +573,7 @@ export default function CampaignEditorPage() {
     finally { setCouponBusy(false) }
   }
 
-  const saveLinks = async () => {
-    if (!campaignId) return
-    setSaving(true)
-    try {
-      const atts: any[] = []
-      if (attachment) atts.push(attachment)
-      if (coupon) atts.push(coupon)
-      await (supabase as any).from('campaigns').update({
-        attachments: atts,
-        message,
-        updated_at: new Date().toISOString(),
-      }).eq('id', campaignId)
-      setSavedAt(new Date().toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' }))
-    } catch (e: any) { alertDialog('Could not save: ' + e.message) }
-    finally { setSaving(false) }
-  }
+  const saveLinks = () => saveWith(saveContent)
 
   const attachAndInsert = (a: any) => {
     setAttachment(a)
@@ -590,26 +608,17 @@ export default function CampaignEditorPage() {
   })()
 
 
-  const saveSchedule = async () => {
-    if (!campaignId) return
-    setSaving(true)
-    try {
-      await (supabase as any).from('campaigns').update({
-        scheduled_at: scheduledIso(),
-        quiet_hours: quietHours,
-        send_local_time: localTime,
-        rate_per_minute: ratePerMin,
-        // Lock in the rate this campaign was quoted at, so changing your pricing
-        // later doesn't retroactively alter what past campaigns appear to cost.
-        price_per_part: costing.pricePerPart,
-        estimated_cost: costing.totalIncGst,
-        segments: renderedSms.segments,
-        updated_at: new Date().toISOString(),
-      }).eq('id', campaignId)
-      setSavedAt(new Date().toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' }))
-    } catch (e: any) { alertDialog('Could not save: ' + e.message) }
-    finally { setSaving(false) }
-  }
+  const saveSchedule = () => saveWith(() => updateCampaign({
+    scheduled_at: scheduledIso(),
+    quiet_hours: quietHours,
+    send_local_time: localTime,
+    rate_per_minute: ratePerMin,
+    // Lock in the rate this campaign was quoted at, so changing your pricing
+    // later doesn't retroactively alter what past campaigns appear to cost.
+    price_per_part: costing.pricePerPart,
+    estimated_cost: costing.totalIncGst,
+    segments: renderedSms.segments,
+  }))
 
   // ── Review & send (step 6) ───────────────────────────────────────────────
   const checks: { text: string; blocking: boolean }[] = (() => {
@@ -645,26 +654,22 @@ export default function CampaignEditorPage() {
       if (filterProblem) { setSendResult('Could not send: ' + filterProblem); return false }
       if (!(await saveAudience())) return false
     }
-    const atts: any[] = []
-    if (attachment) atts.push(attachment)
-    if (coupon) atts.push(coupon)
     // Email: the content lives in the design (saved by the designer); only
     // the delivery options are the campaign's.
-    const { error } = await (supabase as any).from('campaigns').update(isEmail ? {
+    const why = await updateCampaign(isEmail ? {
       quiet_hours: quietHours,
-      updated_at: new Date().toISOString(),
     } : {
       message,
-      attachments: atts,
+      attachments,
       quiet_hours: quietHours,
       send_local_time: localTime,
       rate_per_minute: ratePerMin,
       segments: renderedSms.segments,
       price_per_part: costing.pricePerPart,
       estimated_cost: costing.totalIncGst,
-      updated_at: new Date().toISOString(),
-    }).eq('id', campaignId)
-    if (error) { setSendResult('Could not save: ' + error.message); return false }
+    })
+    if (why) { setSendResult('Could not save: ' + why); return false }
+    if (!isEmail) savedContent.current = contentKey
     return true
   }
 
@@ -772,7 +777,8 @@ export default function CampaignEditorPage() {
   const stopBtn: React.CSSProperties = { padding: '10px 16px', borderRadius: 999, background: '#fff1f2', color: '#be123c', border: 'none', fontSize: 13.5, fontWeight: 600, cursor: 'pointer' }
   const input: React.CSSProperties = { width: '100%', minHeight: 42, padding: '10px 14px', borderRadius: 12, border: '1.5px solid transparent', fontSize: 14, boxSizing: 'border-box', backgroundColor: '#f4f4f5', color: 'var(--ink)' }
   const label: React.CSSProperties = { fontSize: 14.5, fontWeight: 700, color: 'var(--ink)', letterSpacing: '-0.01em', display: 'block', marginBottom: 10 }
-  // "Send a test" for an SMS campaign: the saved message, to the numbers chosen.
+  // "Send a test" for an SMS campaign: the message as it reads on this page
+  // (saved or not), to the numbers chosen.
   const smsTestCard = companyId ? (
     <div style={card}>
       <label style={label}>Send a test</label>
@@ -781,7 +787,7 @@ export default function CampaignEditorPage() {
       </p>
       <TestSendPanel kind="sms" companyId={companyId} disabled={!message.trim()} disabledText="Write the message first."
         note="Up to 5 mobiles. Numbers that replied STOP are skipped. Tests count as normal texts against your SMS allowance or credit. It never touches the campaign audience."
-        send={to => postTest('/api/campaigns/test-send', { companyId, campaignId, to })} />
+        send={to => postTest('/api/campaigns/test-send', { companyId, campaignId, to, message, attachments })} />
     </div>
   ) : null
 
