@@ -1,3 +1,4 @@
+import { liveConversation } from '@/lib/same-customer'
 import { createClient } from '@supabase/supabase-js'
 import { sanitizeHtml } from '@/lib/safe-html'
 import { publicUrlProblem } from '@/lib/site-crawl'
@@ -614,6 +615,8 @@ export async function syncGmailChannel(
         ? (recent || []).find((c: any) => norm(c.email_subject || c.subject) === want) || null
         : null
     }
+    // Merged into another conversation since: it goes where the team reads it.
+    conv = await liveConversation(db, companyId, conv)
     if (!conv) {
       const { data: newConv } = await db.from('conversations').insert({
         company_id: companyId, channel: 'email', subject,

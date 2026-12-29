@@ -14,6 +14,7 @@
 //   • The team is alerted (bell + phone push) like any inbound message.
 // The caller starts the agents (after the response).
 
+import { liveConversation } from '@/lib/same-customer'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
 import { protectInbound } from '@/lib/conversation-protection'
 import { emitInboundEvent } from '@/lib/integration-hooks'
@@ -86,7 +87,8 @@ export async function ingestInboundWhatsApp(p: InboundWhatsApp): Promise<Inbound
   try {
     const { data } = await db.from('conversations').select('*').eq('company_id', companyId).eq('whatsapp_number', from)
       .order('last_message_at', { ascending: false }).limit(1).maybeSingle()
-    conv = data || null
+    // Merged into another conversation since: it goes where the team reads it.
+    conv = await liveConversation(db, companyId, data || null)
   } catch {}
   let isNewConversation = false
   if (!conv) {
@@ -106,6 +108,7 @@ export async function ingestInboundWhatsApp(p: InboundWhatsApp): Promise<Inbound
       last_message: summary, last_message_at: now, last_customer_activity_at: now, updated_at: now,
       ...(contactId && !conv.contact_id ? { contact_id: contactId } : {}),
       ...(!conv.channel_number ? { channel_number: to } : {}),
+      ...(!conv.whatsapp_number ? { whatsapp_number: from } : {}),
     }).eq('id', conv.id)
   }
   if (!conv) return { ...none, keyword }

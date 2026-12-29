@@ -1,3 +1,4 @@
+import { liveConversation } from '@/lib/same-customer'
 import { internalHeaders } from '@/lib/internal-call'
 import { NextRequest, NextResponse, after } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
@@ -141,10 +142,11 @@ export async function POST(req: NextRequest) {
               const { data: ch } = await db.from('meta_channels').select('company_id')
                 .eq('platform', 'facebook').eq('page_id', recipientId).eq('is_active', true).maybeSingle()
               if (ch?.company_id) {
-                const { data: recent } = await db.from('conversations').select('id, contact_id')
+                const { data: recent } = await db.from('conversations').select('*')
                   .eq('company_id', ch.company_id).eq('meta_user_id', senderId)
                   .order('last_message_at', { ascending: false }).limit(1)
-                if (recent?.[0]) await attachListingFromRef(db, { companyId: ch.company_id, conversationId: recent[0].id, ref, contactId: recent[0].contact_id })
+                const live = await liveConversation(db, ch.company_id, recent?.[0])
+                if (live) await attachListingFromRef(db, { companyId: ch.company_id, conversationId: live.id, ref, contactId: live.contact_id })
               }
             } catch (e) { console.warn('[meta] listing ref', e) }
           }
@@ -265,7 +267,8 @@ export async function POST(req: NextRequest) {
         const { data: recent } = await db.from('conversations').select('*')
           .eq('company_id', companyId).eq('meta_user_id', senderId)
           .order('last_message_at', { ascending: false }).limit(1)
-        conv = recent?.[0] || null
+        // Merged into another conversation since: it goes where the team reads it.
+        conv = await liveConversation(db, companyId, recent?.[0] || null)
 
         if (!conv) {
           const { data: newConv } = await db.from('conversations').insert({
@@ -306,6 +309,8 @@ export async function POST(req: NextRequest) {
             status: 'open', is_unread: true,
             unread_count: (conv.unread_count || 0) + 1,
             meta_channel_id: channel.id,
+            // One their DMs were merged into takes their id, so replies reach them there.
+            ...(!conv.meta_user_id ? { meta_user_id: senderId } : {}),
             // Inbound DM ⇒ this is a Messenger/Instagram conversation now,
             // whatever it started as. The SMS webhook has always claimed the
             // conversation this way ("this is an SMS conversation now"), and

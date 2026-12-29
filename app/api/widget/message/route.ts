@@ -80,8 +80,12 @@ export async function POST(req: NextRequest) {
     // The conversation must exist AND belong to the company being claimed —
     // otherwise a caller could post into another business's inbox by guessing.
     // …and be the thread this visitor started (lib/widget-access.ts).
-    const conv = await visitorConversation(req, db, companyId, conversationId, 'status, page_url')
+    const conv = await visitorConversation(req, db, companyId, conversationId)
     if (!conv) return NextResponse.json({ error: 'Conversation not found' }, { status: 404 })
+    // Where the team reads it: this chat, or the conversation it was merged into.
+    const threadId = conv.id
+    // Anything written to the merged chat before this led here.
+    if (conv.merged_from) await db.from('messages').update({ conversation_id: threadId }).eq('conversation_id', conv.merged_from)
 
     // A visitor messaging a closed enquiry from the live-chat widget reopens it
     // — log that before we flip the status below, so the reopen shows on the
@@ -89,7 +93,7 @@ export async function POST(req: NextRequest) {
     // "started a chat" system event, which isn't a customer message.
     if (senderType === 'visitor') {
       await logEnquiryReopened(db, {
-        conversationId, companyId, prevStatus: conv.status,
+        conversationId: threadId, companyId, prevStatus: conv.status,
         actorName: (body.senderName || '').toString().slice(0, 120) || null,
         via: 'live chat message',
       })
@@ -97,10 +101,10 @@ export async function POST(req: NextRequest) {
 
     // Marketplace listings: an ongoing chat, now written from a listing's page,
     // is about that listing (a no-op for any other page).
-    if (senderType === 'visitor') await attachListingFromPage(db, { companyId, conversationId, pageUrl: (conv as { page_url?: string | null }).page_url })
+    if (senderType === 'visitor') await attachListingFromPage(db, { companyId, conversationId: threadId, pageUrl: conv.page_url })
 
     const { data: message, error } = await db.from('messages').insert({
-      conversation_id: conversationId,
+      conversation_id: threadId,
       company_id: companyId,
       sender_type: senderType,
       sender_name: (body.senderName || '').toString().slice(0, 120) || null,
@@ -127,29 +131,33 @@ export async function POST(req: NextRequest) {
       updated_at: new Date().toISOString(),
       // Someone typing in the chat is on the page: replies stay live.
       ...(senderType === 'visitor' ? { page_seen_at: new Date().toISOString() } : {}),
-    }).eq('id', conversationId)
+      // Merged into their texts or emails: it's a live chat now, as a text makes
+      // it SMS (lib/inbound-sms). Otherwise the thank-you is texted to someone
+      // sitting in the chat, and the inbox offers to reply by SMS.
+      ...(conv.merged_from && senderType === 'visitor' ? { channel: 'widget' } : {}),
+    }).eq('id', threadId)
 
     // Spam and inappropriate messages (lib/conversation-protection): checked
     // before anyone is notified or anything answers it.
-    if (senderType === 'visitor') await protectInbound(db, { companyId, conversationId, messageId: message?.id || null, text: content })
+    if (senderType === 'visitor') await protectInbound(db, { companyId, conversationId: threadId, messageId: message?.id || null, text: content })
 
     // A real visitor message (not a "started a chat" system event) alerts the
     // team: the in-app bell plus a phone push carrying conversationId, so the
     // notification gets the Reply / Mark-read quick actions.
     if (senderType === 'visitor') {
-      await emitInboundEvent(db, { companyId, conversationId, text: content || 'Sent an attachment', channel: 'chat', name: (body.senderName || '').toString().slice(0, 120) || null, email: (body.senderEmail || '').toString().slice(0, 200) || null, messageId: message?.id || null })
+      await emitInboundEvent(db, { companyId, conversationId: threadId, text: content || 'Sent an attachment', channel: 'chat', name: (body.senderName || '').toString().slice(0, 120) || null, email: (body.senderEmail || '').toString().slice(0, 200) || null, messageId: message?.id || null })
       const who = (body.senderName || '').toString().slice(0, 120) || 'a visitor'
       const preview = content || '📎 Attachment'
       try {
         await notifyCompany({
           db, companyId, type: 'chat',
           message: `New message from ${who}: ${preview.slice(0, 80)}`,
-          actorName: who, conversationId,
+          actorName: who, conversationId: threadId,
         })
       } catch {}
       try {
         await pushInboundMessage({
-          companyId, conversationId,
+          companyId, conversationId: threadId,
           title: `New message from ${who}`,
           body: preview,
         })
@@ -170,10 +178,10 @@ export async function POST(req: NextRequest) {
       }).catch(() => {})
       after(async () => {
         await Promise.all([
-          content ? post('/api/inbox/smart-trigger', { conversationId, text: content }) : null,
-          content ? post('/api/inbox/keyword-reply', { conversationId, text: content, companyId }) : null,
-          post('/api/ai/reply', { conversationId, companyId }),
-          post('/api/inbox/auto-reply', { conversationId }),
+          content ? post('/api/inbox/smart-trigger', { conversationId: threadId, text: content }) : null,
+          content ? post('/api/inbox/keyword-reply', { conversationId: threadId, text: content, companyId }) : null,
+          post('/api/ai/reply', { conversationId: threadId, companyId }),
+          post('/api/inbox/auto-reply', { conversationId: threadId }),
         ])
       })
     }

@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
     const db = admin()
 
     // The thread must belong to the company being claimed, and be this visitor's.
-    const conv = await visitorConversation(req, db, companyId, conversationId, 'contact_id')
+    const conv = await visitorConversation(req, db, companyId, conversationId)
     if (!conv) return NextResponse.json({ error: 'Conversation not found' }, { status: 404 })
 
     // Smart links: a visitor who already chats with the business came back
@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
     // a known contact, so put them on that click — orders they place in the
     // next 7 days are then credited to the link. No chat or lead is counted:
     // this thread didn't start from the link.
-    const contactId = (conv as { contact_id?: string | null }).contact_id || null
+    const contactId = conv.contact_id || null
     const clickRef = contactId ? clickRefFromVisit({ ref: b.clv, pageUrl: b.fields?.page_url }) : null
     if (clickRef && contactId) await stitchLinkClick(db, { companyId, clickRef, contactId })
 
@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
       // The message must be in this conversation — not just any message.
       const { data: msg } = await db.from('messages')
         .select('id, conversation_id').eq('id', messageId).maybeSingle()
-      if (!msg || msg.conversation_id !== conversationId) {
+      if (!msg || msg.conversation_id !== conv.id) {
         return NextResponse.json({ error: 'Message not found' }, { status: 404 })
       }
       await db.from('messages').update({ reactions: b.reactions ?? null }).eq('id', messageId)
@@ -94,7 +94,7 @@ export async function POST(req: NextRequest) {
     }
     patch.updated_at = new Date().toISOString()
 
-    await db.from('conversations').update(patch).eq('id', conversationId)
+    await db.from('conversations').update(patch).eq('id', conv.id)
     return NextResponse.json({ ok: true })
   } catch (e: any) {
     console.error('[widget update] failed', e)

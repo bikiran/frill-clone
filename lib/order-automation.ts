@@ -11,6 +11,7 @@
 // message with its throttle and suppressions, the Google review line, delivery,
 // and the review request on completion) is shared.
 
+import { liveConversation } from '@/lib/same-customer'
 import { upsertOrderLine } from '@/lib/order-line'
 import { deliverAutomatedMessage } from '@/lib/channel-fallback'
 import { linkContactIdentity, linkedContacts } from '@/lib/identity'
@@ -185,6 +186,7 @@ export async function runOrderAutomation(db: any, companyId: string, o: NormalOr
       conv = data?.[0] || null
     }
   }
+  conv = await liveConversation(db, companyId, conv)
   const businessName = company?.name || 'us'
   const displayName = contact?.name || o.firstName || 'there'
   const firstName = (() => {

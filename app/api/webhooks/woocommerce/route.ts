@@ -1,3 +1,4 @@
+import { liveConversation } from '@/lib/same-customer'
 import { posSaleInfo, posColumns, missingPosColumns, withoutPosColumns, orderDetail } from '@/lib/prexty-pos'
 import { customerNoticeHeld } from '@/lib/order-notify'
 import { wooWebhookTrust } from '@/lib/woo-webhook'
@@ -289,6 +290,7 @@ async function runOrderChatAutomation(db: any, companyId: string, order: any) {
       conv = data?.[0] || null
     }
   }
+  conv = await liveConversation(db, companyId, conv)
   const businessName = company?.name || 'us'
   const billingName = `${order.billing?.first_name || ''} ${order.billing?.last_name || ''}`.trim()
   const displayName = contact?.name || order.billing?.first_name || 'there'
