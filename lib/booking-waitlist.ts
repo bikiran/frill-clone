@@ -57,7 +57,9 @@ import { shortenUrl } from '@/lib/short-link'
 import { isExternalSendBlocked } from '@/lib/demo-guard'
 import { notifyCompany } from '@/lib/notify'
 import { phoneKey, toE164 } from '@/lib/phone'
-import { ensureContactByPhone } from '@/lib/contact-capture'
+import { ensureContactByPhone, findContactByPhone } from '@/lib/contact-capture'
+import { emailTaken, formConversation } from '@/lib/form-contact'
+import { notSaved } from '@/lib/typed-details'
 
 export { isMissingWaitlist, WAITLIST_MIGRATION_HINT }
 
@@ -163,15 +165,22 @@ export async function joinWaitlist(db: any, a: { company: any; settings: Booking
   }
 
   // Their contact (so replies and the consent record land in the CRM).
-  let contactId: string | null = null
+  let contactId: string | null = null, contact: any = null, had = false
+  let left: ReturnType<typeof notSaved> = null
   try {
-    contactId = await ensureContactByPhone(db, company.id, phone, { name, source: 'booking' })
+    contactId = (await findContactByPhone(db, company.id, phone))?.id || null
+    had = !!contactId
+    contactId ||= await ensureContactByPhone(db, company.id, phone, { name, source: 'booking', known: true })
     if (contactId) {
-      const { data: c } = await db.from('contacts').select('id, name, email').eq('id', contactId).maybeSingle()
+      const { data: c } = await db.from('contacts').select('id, name, phone, email').eq('id', contactId).maybeSingle()
       const patch: any = {}
       if (c && !c.name) patch.name = name
-      if (c && !c.email && email) patch.email = email
+      // Typed on the page: not saved on a customer the business already had, nor
+      // when it's another customer's (lib/typed-details).
+      if (c && !c.email && email && (input.source === 'staff' || (!had && !(await emailTaken(db, company.id, email))))) patch.email = email
       if (Object.keys(patch).length) await db.from('contacts').update(patch).eq('id', contactId)
+      contact = c && { ...c, ...patch }
+      left = notSaved(contact, { email })
     }
   } catch {}
 
@@ -215,21 +224,10 @@ export async function joinWaitlist(db: any, a: { company: any; settings: Booking
 
   // Their thread, with a note for the team.
   try {
-    let conversationId: string | null = null
-    if (contactId) {
-      const { data: cv } = await db.from('conversations').select('id').eq('company_id', company.id).eq('contact_id', contactId).order('last_message_at', { ascending: false }).limit(1)
-      conversationId = cv?.[0]?.id || null
-    }
-    if (!conversationId) {
-      const { data: created } = await db.from('conversations').insert({
-        company_id: company.id, channel: 'sms', subject: name, contact_id: contactId, status: 'open',
-        sms_number: phone, sms_enabled: true, last_message: '', last_message_at: iso(now),
-      }).select('id').maybeSingle()
-      conversationId = created?.id || null
-    }
+    const conversationId = await formConversation(db, company.id, { contact, typed: had && input.source !== 'staff', name, phone, fallback: 'Booking' })
     if (conversationId) {
       await db.from('booking_waitlist').update({ conversation_id: conversationId }).eq('id', entryId)
-      await db.from('messages').insert({ conversation_id: conversationId, company_id: company.id, sender_type: 'system', content: `Joined the booking waitlist: ${service.name}, ${wants}.`, metadata: { booking_waitlist_id: entryId } })
+      await db.from('messages').insert({ conversation_id: conversationId, company_id: company.id, sender_type: 'system', content: `Joined the booking waitlist: ${service.name}, ${wants}.${left ? ` ${left.text}` : ''}`, metadata: { booking_waitlist_id: entryId, ...left?.metadata } })
     }
     if (!updated) await notifyCompany({ db, companyId: company.id, type: 'booking', conversationId: conversationId || undefined, message: `${name} joined the waitlist for ${service.name} (${wants})` })
   } catch {}

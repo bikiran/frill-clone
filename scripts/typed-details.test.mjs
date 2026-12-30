@@ -1,7 +1,8 @@
-// Runnable tests for a mobile, email or address given in the website chat
-// (lib/typed-details). A chat is linked to the saved customer whose email or
-// mobile its visitor typed, and anyone can type someone else's: what they give
-// goes on a record the chat itself made, never on a customer the business had.
+// Runnable tests for a mobile, email or address given in the website chat or on
+// a public form (lib/typed-details). Both are linked to the saved customer whose
+// email or mobile was typed, and anyone can type someone else's: what they give
+// goes on a record the chat or form itself made, never on a customer the
+// business had.
 //
 //   npx tsx scripts/typed-details.test.mjs
 //
@@ -124,7 +125,7 @@ async function rest(u, method, headers, body) {
 }
 
 const fs = await import('node:fs')
-let outside = [], sendsFail = false, aiAnswer = null, drafts = []
+let outside = [], realTexts = false, sendsFail = false, aiAnswer = null, drafts = []
 const shop = (u, method, body) => {
   if (method === 'POST') drafts.push(body)
   const out = method === 'POST' ? { id: 9, number: '2002' } : /\/products\//.test(u.pathname) ? { id: 7, price: '50.00' } : [{ id: 8, number: 'R1001', billing: { email: '', phone: '0491 570 158' } }]
@@ -137,6 +138,11 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.hostname === 'api.anthropic.com' && aiAnswer) return new Response(JSON.stringify(aiAnswer(JSON.parse(String(init.body)))), { status: 200, headers: { 'content-type': 'application/json' } })
   if (u.hostname === 'shop.example.test') return shop(u, method, init.body ? JSON.parse(String(init.body)) : null)
   if (u.pathname === '/auth/v1/user') return new Response(JSON.stringify({ id: 'u1', email: 'sam@reef.example.test', aud: 'authenticated' }), { status: 200, headers: { 'content-type': 'application/json' } })
+  // The booking and waitlist texts go through the real send route, which decides whose number a conversation has.
+  if (realTexts && u.pathname === '/api/telnyx/sms/send') {
+    outside.push({ url: String(u), body: String(init.body) })
+    return inRequest(() => smsRoute.POST(new NextRequest(String(u), { method, headers: init.headers, body: init.body })))
+  }
   if (sendsFail && /sms\/send|email\/reply/.test(u.pathname)) return new Response('{"error":"Not set up"}', { status: 400, headers: { 'content-type': 'application/json' } })
   if (u.hostname === 'api.telnyx.com') { outside.push({ url: String(u), body: init.body ? String(init.body) : '' }); return new Response(JSON.stringify({ data: { id: `tx${++seq}` } }), { status: 200, headers: { 'content-type': 'application/json' } }) }
   outside.push({ url: String(u), body: init.body ? String(init.body) : '' })
@@ -291,6 +297,163 @@ console.log('Someone new, whose record the chat made')
   ok(again.conversationId === s.conversationId && lee().phone === OWN, 'the mobile they add in the same browser is saved', [again, lee()])
   lee().phone = null; at('2026-11-18T03:00:00Z'); await start({ name: 'Kim', email: 'lee@example.test', phone: OWN }, 'browser-kim')
   ok(lee().phone === null && conv().sms_number === OWN, 'one typed with that email in another browser isn’t', [lee(), conv()])
+}
+
+// ── Public forms: the booking page, both waitlists, payment links, passes, the
+//    contact form. The same rule, and the texts they send are real sends here.
+realTexts = true
+process.env.STRIPE_SECRET_KEY = 'sk_test_made_up'
+const smsRoute = await import('../app/api/telnyx/sms/send/route.ts')
+const { confirmBooking, ensureContact, resolveBookingSettings } = await import('../lib/booking.ts')
+const { joinWaitlist } = await import('../lib/booking-waitlist.ts')
+const { openWaitlistConversation } = await import('../lib/waitlist.ts')
+const { payLinkCollect, collectParams, captureFromPayLink } = await import('../lib/paylink-capture.ts')
+const contactForm = await import('../app/api/contact-form/submit/route.ts')
+// Stripe's SDK makes its own HTTPS requests, not through fetch. None may leave:
+// each is answered here with what was typed at checkout.
+let paid = null
+const { default: https } = await import('node:https')
+const { EventEmitter } = await import('node:events')
+const { Readable } = await import('node:stream')
+https.request = o => {
+  if (!/(^|\.)stripe\.com$/.test(o.host || o.hostname)) throw new Error('Only Stripe is stood in for here')
+  const req = Object.assign(new EventEmitter(), { setTimeout() {}, write() {}, destroy() {}, end() {} })
+  setTimeout(() => { req.emit('socket', { connecting: false, once() {} }); req.emit('response', Object.assign(Readable.from([JSON.stringify(paid)]), { statusCode: 200, headers: { 'content-type': 'application/json' } })) }, 1)
+  return req
+}
+
+const SERVICE = { id: 'bbbbbbbb-0000-4000-8000-000000000002', company_id: CO, name: 'Tank service', slug: 'tank', kind: 'appointment', active: true, duration_min: 60, max_days_ahead: 60 }
+const HERS = 'cccccccc-0000-4000-8000-000000000003'
+const threads = () => tables.conversations.filter(c => c.contact_id === EMMA)
+const herThread = () => tables.conversations.find(c => c.id === HERS)
+const notes = () => tables.messages.filter(m => m.sender_type === 'system')
+const none = () => ({ phone: null, email: null, address: null })
+// Emma, and the text conversation she already has with the shop.
+const known = async (x = {}) => {
+  day(); await world(x)
+  Object.assign(tables, { bookings: [], booking_invites: [], booking_services: [SERVICE], booking_waitlist: [], stock_waitlist: [], contact_addresses: [], saved_cards: [], sms_consent: [] })
+  tables.conversations = [{ id: HERS, company_id: CO, contact_id: EMMA, channel: 'email', status: 'open', subject: 'Emma', sms_number: x.phone || null, sms_enabled: !!x.phone, visitor_id: null, created_at: '2026-03-02T00:00:00.000Z', last_message_at: '2026-10-01T00:00:00.000Z', last_message: 'Thanks!' }]
+}
+const book = async (who, x = {}) => {
+  const id = crypto.randomUUID()
+  tables.bookings.push({ id, company_id: CO, service_id: SERVICE.id, service_name: SERVICE.name, status: 'pending', source: 'page', hold_expires_at: new RealDate(Date.now() + 600_000).toISOString(), starts_at: '2026-11-20T00:00:00.000Z', ends_at: '2026-11-20T01:00:00.000Z', timezone: 'Australia/Melbourne', manage_token: `t${++seq}`, created_at: now(), customer_name: who.name, customer_email: who.email || null, customer_phone: who.phone || null, seats: 1, ...x })
+  outside = []
+  await inRequest(() => confirmBooking(db, id, { origin: 'https://colvy.com', ...x.opts })); await tick()
+  return tables.bookings.find(b => b.id === id)
+}
+const settings = resolveBookingSettings({ waitlist: { enabled: true } })
+const join = async (who, x = {}) => { outside = []; const r = await inRequest(() => joinWaitlist(db, { company: tables.companies[0], settings: { ...settings, waitlist: { ...settings.waitlist, enabled: true } }, service: SERVICE, input: { phone: '', email: null, days: ['2026-11-21'], window: 'any', source: 'page', ...who, ...x } })); return { ...r, entry: tables.booking_waitlist.at(-1) } }
+const stock = async (who, x = {}) => { const id = crypto.randomUUID(); tables.stock_waitlist.push({ id, company_id: CO, item_name: 'Moon Jellyfish', status: 'waiting', source: 'website', contact_id: null, conversation_id: null, created_at: now(), customer_name: who.name, phone: who.phone || null, email: who.email || null, ...x }); return openWaitlistConversation(db, CO, id) }
+const orderGoesTo = async () => { outside = []; await runOrderAutomation(db, CO, order('processing', { externalId: `7${++seq}` }), hooks); await tick(); return sent() }
+
+console.log('A stranger books with Emma’s email and their own mobile')
+{
+  await known(); const b = await book({ name: 'Kim', email: EMAIL, phone: '0491 570 156' })
+  ok(b.contact_id === EMMA && emma().phone === null, 'the booking is Emma’s for the team, the mobile isn’t saved on her', [b.contact_id, emma()])
+  ok(sent().some(s => s.by === 'sms' && s.to.replace(/\D/g, '').endsWith('491570156')), 'the confirmation goes to the mobile typed', sent())
+  ok(herThread().sms_number === null && b.conversation_id !== HERS, 'Emma’s own conversation keeps no number of theirs', [herThread(), b.conversation_id])
+  ok(tables.conversations.find(c => c.id === b.conversation_id)?.sms_number === OWN, 'the booking’s has it, as texts carry it', tables.conversations)
+  const n = tables.conversations.length
+  await inRequest(() => ingestInboundSms({ db, companyId: CO, from: OWN, to: SHOP, text: 'Can I move it?', providerMessageId: `in${++seq}`, origin: 'https://colvy.com' }))
+  await captureContactFromSms({ db, companyId: CO, conversationId: b.conversation_id, from: OWN, text: 'Can I move it?' })
+  ok(tables.messages.at(-1)?.conversation_id === b.conversation_id && tables.conversations.length === n && tables.contacts.length === 1 && emma().phone === null, 'their reply lands there and isn’t saved on her', [tables.messages.at(-1), tables.contacts])
+  const again = await book({ name: 'Kim', email: EMAIL, phone: OWN })
+  ok(again.conversation_id === b.conversation_id, 'a second booking from that mobile joins the first')
+  const to = await orderGoesTo()
+  ok(to.length === 1 && to[0].to === EMAIL, 'Emma’s next order update still goes to her email', to)
+  const g = givenInChat(tables.conversations.find(c => c.id === b.conversation_id), emma(), tables.messages, none)
+  ok(g.length === 1 && g[0].field === 'phone' && g[0].value.replace(/\D/g, '').endsWith('491570156'), 'and the inbox offers the mobile to the team', g)
+  ok(notes().some(m => /Not saved on Emma’s details/.test(m.content)), 'the booking’s note says so', notes())
+}
+
+console.log('A stranger books with Emma’s mobile and their own email')
+{
+  await known({ phone: MOBILE, phone_norm: '491570158', email: null }); const b = await book({ name: 'Kim', email: KIM, phone: '0491 570 158' })
+  ok(b.contact_id === EMMA && emma().email === null, 'the email isn’t saved on her', emma())
+  ok(b.conversation_id === HERS && herThread().sms_number === MOBILE, 'her mobile is hers, so it’s in her conversation, number unchanged', [b.conversation_id, herThread()])
+  ok(JSON.stringify(givenInChat(herThread(), emma(), tables.messages, none)) === JSON.stringify([{ field: 'email', value: KIM }]), 'and the inbox offers the email', givenInChat(herThread(), emma(), tables.messages, none))
+}
+
+console.log('Bookings that do save what was given')
+{
+  await known(); const b = await book({ name: 'Lee', email: 'lee@example.test', phone: OWN })
+  const lee = tables.contacts.find(c => c.id === b.contact_id)
+  ok(lee?.email === 'lee@example.test' && lee.phone === OWN && !/Not saved/.test(notes().at(-1)?.content), 'someone new: both, on the record the booking made', [lee, notes()])
+  await known(); await book({ name: 'Emma', email: EMAIL, phone: MOBILE }, { source: 'phone', opts: { byTeam: true, notifyCustomer: false } })
+  ok(emma().phone === MOBILE, 'the team took the booking', emma())
+  await known(); await book({ name: 'Emma', email: EMAIL, phone: MOBILE }, { pass_id: 'p1' })
+  ok(emma().phone === MOBILE, 'they signed in to use their pass', emma())
+  await known(); tables.booking_invites = [{ id: 'i1', company_id: CO, contact_id: EMMA, conversation_id: HERS, used_count: 0 }]
+  await book({ name: 'Emma', email: EMAIL, phone: MOBILE }, { source: 'invite', invite_id: 'i1' })
+  ok(emma().phone === MOBILE, 'the link was sent to her', emma())
+  await known(); herThread().visitor_id = 'v-kim'; herThread().created_at = '2026-11-17T00:00:00.000Z'; tables.booking_invites = [{ id: 'i1', company_id: CO, contact_id: EMMA, conversation_id: HERS, used_count: 0 }]
+  await book({ name: 'Kim', email: EMAIL, phone: OWN }, { source: 'invite', invite_id: 'i1' })
+  ok(emma().phone === null, 'but not one sent in a chat where someone only typed her email', emma())
+  await known(); const r = await ensureContact(db, CO, { name: 'Emma', email: EMAIL, phone: MOBILE }, { typed: false })
+  ok(r.id === EMMA && emma().phone === MOBILE, 'and what staff type on a job')
+}
+
+console.log('The booking waitlist')
+{
+  await known({ phone: MOBILE, phone_norm: '491570158', email: null }); const r = await join({ name: 'Kim', phone: '0491 570 158', email: KIM })
+  ok(r.ok && r.entry.contact_id === EMMA && emma().email === null && r.entry.conversation_id === HERS, 'with Emma’s mobile: their email isn’t saved on her', [r, emma()])
+  ok(givenInChat(herThread(), emma(), tables.messages, none)[0]?.value === KIM, 'the inbox offers it')
+  await known({ phone: MOBILE, phone_norm: '491570158', email: null }); await join({ name: 'Emma', phone: '0491 570 158', email: EMAIL }, { source: 'staff' })
+  ok(emma().email === EMAIL, 'staff adding her: it is', emma())
+  await known(); const k = await join({ name: 'Kim', phone: '0491 570 156', email: EMAIL }); const kim = tables.contacts.find(c => c.id === k.entry.contact_id)
+  ok(kim.id !== EMMA && !kim.email && kim.phone === OWN, 'with Emma’s email: Kim’s new record doesn’t get it', tables.contacts)
+  await known(); const l = await join({ name: 'Lee', phone: '0491 570 156', email: 'lee@example.test' })
+  ok(tables.contacts.find(c => c.id === l.entry.contact_id)?.email === 'lee@example.test', 'someone new: saved')
+}
+
+console.log('The back-in-stock waitlist')
+{
+  await known({ phone: MOBILE, phone_norm: '491570158', email: null }); const r = await stock({ name: 'Kim', phone: MOBILE, email: KIM })
+  ok(r.conversationId === HERS && emma().email === null, 'a website sign-up with Emma’s mobile: their email isn’t saved on her', [r, emma()])
+  ok(givenInChat(herThread(), emma(), tables.messages, none)[0]?.value === KIM, 'the inbox offers it')
+  await known({ phone: MOBILE, phone_norm: '491570158', email: null }); await stock({ name: 'Emma', phone: MOBILE, email: EMAIL }, { source: 'inbox', contact_id: EMMA })
+  ok(emma().email === EMAIL, 'added by the team: it is')
+  await known(); await stock({ name: 'Kim', phone: OWN, email: EMAIL }, { source: 'ai_agent', contact_id: EMMA })
+  ok(emma().phone === null && herThread().sms_number === null && threads().length === 2, 'a mobile given to the AI in a chat linked to her: not saved, and its own conversation', [emma(), threads()])
+  await known(); await stock({ name: 'Kim', phone: OWN, email: EMAIL })
+  ok(tables.contacts.length === 2 && !tables.contacts[1].email && (await orderGoesTo())[0]?.to === EMAIL, 'with Emma’s email: the new record doesn’t get it', tables.contacts)
+}
+
+console.log('A payment link in a chat where someone typed Emma’s email')
+{
+  const typedAtCheckout = x => ({ object: 'checkout.session', metadata: { kind: 'chat_payment', conversationId: HERS, collectAddress: 'shipping' }, customer: 'cus_kim', customer_details: { name: 'Kim', email: KIM, phone: OWN }, shipping_details: { address: { line1: '5 Test St', city: 'Geelong', state: 'VIC', postal_code: '3220', country: 'AU' } }, payment_intent: { payment_method: { id: 'pm_kim', customer: 'cus_kim', card: { brand: 'visa', last4: '4242', exp_month: 1, exp_year: 2030 } } }, ...x })
+  const chatWithHer = async x => { await known(x); Object.assign(herThread(), { visitor_id: 'v-kim', created_at: '2026-11-17T00:00:00.000Z' }) }
+  await chatWithHer({ stripe_customer_id: 'cus_emma' })
+  let c = await payLinkCollect(db, {}, HERS)
+  ok(!c.customerId && !collectParams(c).customer && !collectParams(c).saved_payment_method_options, 'Stripe isn’t told who Emma is: no email of hers, no saved card', [c, collectParams(c)])
+  await chatWithHer(); paid = typedAtCheckout()
+  await captureFromPayLink(db, { companyId: CO, sessionId: 'cs_1', paymentId: 'p1' })
+  ok(emma().phone === null && !emma().address && !emma().stripe_customer_id && !tables.saved_cards.length && !tables.contact_addresses.length, 'nothing typed at checkout is saved on her', [emma(), tables.saved_cards, tables.contact_addresses])
+  const g = givenInChat(herThread(), emma(), tables.messages, none)
+  ok(g.map(x => x.field).join() === 'phone,address' && /5 Test St/.test(g[1].value), 'the inbox offers the mobile and address', g)
+  // Sent to her own mobile: as before.
+  await known({ phone: MOBILE, stripe_customer_id: 'cus_emma' }); c = await payLinkCollect(db, {}, HERS)
+  ok(c.customerId === 'cus_emma' && c.saveCard !== 'off', 'a link sent to Emma’s own mobile still knows her card', c)
+  await known({ phone: MOBILE }); paid = typedAtCheckout({ customer: 'cus_e' }); await captureFromPayLink(db, { companyId: CO, sessionId: 'cs_1' })
+  ok(emma().address === '5 Test St' && tables.saved_cards.length === 1 && emma().stripe_customer_id, 'and saves her address and card', [emma(), tables.saved_cards])
+  // A conversation with nobody on it yet.
+  await known(); Object.assign(herThread(), { contact_id: null, sms_number: OWN }); paid = typedAtCheckout({ customer_details: { name: 'Kim', email: EMAIL, phone: OWN } })
+  await captureFromPayLink(db, { companyId: CO, sessionId: 'cs_1' })
+  ok(herThread().contact_id === EMMA && emma().phone === null && !tables.saved_cards.length, 'Emma’s email typed at checkout links her, and saves nothing', [herThread(), emma()])
+  const to = await orderGoesTo()
+  ok(!to.some(s => s.to === OWN), 'her next order update doesn’t go to the number that paid', to)
+  await known(); Object.assign(herThread(), { contact_id: null, sms_number: OWN }); paid = typedAtCheckout({ customer_details: { name: 'Lee', email: 'lee@example.test', phone: OWN } })
+  await captureFromPayLink(db, { companyId: CO, sessionId: 'cs_1' })
+  ok(tables.contacts.find(x => x.email === 'lee@example.test')?.phone === OWN && tables.saved_cards.length === 1, 'someone new: everything is', tables.contacts)
+}
+
+console.log('The contact form')
+{
+  await known(); tables.contact_forms = [{ id: 'f1', company_id: CO, name: 'Contact us', fields: ['name', 'email', 'phone', 'message'].map(key => ({ key, type: 'text', label: key })) }]
+  const r = await post(contactForm, '/api/contact-form/submit', { formId: 'f1', data: { name: 'Kim', email: EMAIL, phone: OWN, message: 'Call me' } })
+  const c = tables.conversations.find(x => x.id !== HERS)
+  const g = c && givenInChat(c, emma(), tables.messages, t => ({ phone: t.match(/\+\d{11}/)?.[0] || null }))
+  ok(c?.contact_id === EMMA && !!c.visitor_id && g?.[0]?.value === OWN, 'Emma’s email with their own mobile: offered to the team, not read onto her record', [r, c, g])
 }
 
 globalThis.Date = RealDate

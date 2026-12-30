@@ -31,6 +31,8 @@ import { ilikeExact, exactEmailRow, phoneKey } from '@/lib/phone'
 import { loadStaffRows } from '@/lib/team-list'
 import { worksAt } from '@/lib/booking-outlets'
 import { resolveWaitlistSettings, type WaitlistSettings } from '@/lib/booking-waitlist-rules'
+import { notSaved, onlyTypedOn } from '@/lib/typed-details'
+import { formConversation } from '@/lib/form-contact'
 import { bookingTimeFreed, linkOfferToBooking, markWaitlistBooked, waitlistHoldReleased } from '@/lib/booking-waitlist-queue'
 export { worksAt, staffOutlets, outletGaps } from '@/lib/booking-outlets'
 
@@ -388,64 +390,53 @@ export async function availability(db: any, opts: {
 
 const tail9 = (s: string) => (s || '').replace(/\D/g, '').slice(-9)
 
-// `out.created` says whether a brand-new contact was made (a new lead, for
-// smart-link reporting).
-export async function ensureContact(db: any, companyId: string, c: { name: string; email: string | null; phone: string | null }, knownId?: string, out?: { created?: boolean }, source = 'booking') {
+export type FoundContact = { id: string | null; created: boolean; contact: any }
+
+/**
+ * The customer with this email or mobile (or `knownId`), else a new one with
+ * these details. Only fills what's empty on theirs, never what the team saved.
+ * `typed`: the details came from a public page, where anyone can type someone
+ * else's, so on a customer the business already had only a missing name is
+ * filled (lib/typed-details).
+ */
+export async function ensureContact(
+  db: any, companyId: string, c: { name: string; email: string | null; phone: string | null },
+  o: { typed: boolean; knownId?: string | null; source?: string },
+): Promise<FoundContact> {
+  const cols = 'id, name, email, phone, address, created_at'
   let hit: any = null
   try {
-    if (knownId) {
-      const { data } = await db.from('contacts').select('id, name, email, phone').eq('company_id', companyId).eq('id', knownId).maybeSingle()
+    if (o.knownId) {
+      const { data } = await db.from('contacts').select(cols).eq('company_id', companyId).eq('id', o.knownId).maybeSingle()
       hit = data || null
     }
     if (!hit && c.email) {
-      const { data } = await db.from('contacts').select('id, name, email, phone').eq('company_id', companyId).ilike('email', ilikeExact(c.email)).limit(10)
+      const { data } = await db.from('contacts').select(cols).eq('company_id', companyId).ilike('email', ilikeExact(c.email)).limit(10)
       hit = exactEmailRow(data, c.email)
     }
     if (!hit && c.phone && tail9(c.phone).length >= 8) {
-      const { data } = await db.from('contacts').select('id, name, email, phone').eq('company_id', companyId).ilike('phone', `%${tail9(c.phone)}%`).limit(10)
+      const { data } = await db.from('contacts').select(cols).eq('company_id', companyId).ilike('phone', `%${tail9(c.phone)}%`).limit(10)
       hit = (data || []).find((x: any) => tail9(x.phone) === tail9(c.phone!)) || null
     }
   } catch {}
   if (hit) {
-    // Only fill what's empty — never overwrite what the team saved.
     const patch: any = {}
     if (!hit.name && c.name) patch.name = c.name
-    if (!hit.email && c.email) patch.email = c.email
-    if (!hit.phone && c.phone) patch.phone = c.phone
+    if (!o.typed && !hit.email && c.email) patch.email = c.email
+    if (!o.typed && !hit.phone && c.phone) patch.phone = c.phone
     if (Object.keys(patch).length) { try { await db.from('contacts').update(patch).eq('id', hit.id) } catch {} }
-    return hit.id as string
+    return { id: hit.id, created: false, contact: { ...hit, ...patch } }
   }
   try {
-    const { data } = await db.from('contacts').insert({ company_id: companyId, name: c.name || null, email: c.email, phone: c.phone, source }).select('id').maybeSingle()
-    if (data?.id && out) out.created = true
-    return (data?.id as string) || null
-  } catch { return null }
+    const { data } = await db.from('contacts').insert({ company_id: companyId, name: c.name || null, email: c.email, phone: c.phone, source: o.source || 'booking' }).select(cols).maybeSingle()
+    return { id: data?.id || null, created: !!data?.id, contact: data || null }
+  } catch { return { id: null, created: false, contact: null } }
 }
 
-async function ensureConversation(db: any, companyId: string, contactId: string | null, b: any): Promise<string | null> {
-  if (contactId) {
-    try {
-      const { data } = await db.from('conversations').select('id').eq('company_id', companyId).eq('contact_id', contactId)
-        .order('last_message_at', { ascending: false }).limit(1)
-      if (data?.[0]?.id) return data[0].id
-    } catch {}
-  }
-  try {
-    const { data } = await db.from('conversations').insert({
-      company_id: companyId, channel: b.customer_phone ? 'sms' : 'email',
-      subject: b.customer_name || b.customer_phone || b.customer_email || 'Booking',
-      contact_id: contactId, status: 'open',
-      sms_number: b.customer_phone || null, sms_enabled: !!b.customer_phone,
-      last_message: '', last_message_at: new Date().toISOString(),
-    }).select('id').maybeSingle()
-    return data?.id || null
-  } catch { return null }
-}
-
-export async function systemNote(db: any, b: any, content: string) {
+export async function systemNote(db: any, b: any, content: string, meta: Record<string, any> = {}) {
   if (!b.conversation_id) return
   try {
-    await db.from('messages').insert({ conversation_id: b.conversation_id, company_id: b.company_id, sender_type: 'system', content, metadata: { booking_id: b.id } })
+    await db.from('messages').insert({ conversation_id: b.conversation_id, company_id: b.company_id, sender_type: 'system', content, metadata: { booking_id: b.id, ...meta } })
   } catch {}
 }
 
@@ -734,24 +725,36 @@ export async function confirmBooking(db: any, bookingId: string, opts: { origin:
   if (b.source === 'waitlist') await markWaitlistBooked(db, b.id)
 
   // CRM: contact + conversation, so the booking lives with the customer.
-  let contactId: string | null = null, conversationId: string | null = null
+  const person = { name: b.customer_name || '', email: b.customer_email || null, phone: b.customer_phone || null }
+  // Typed on a public page, unless the team took the booking or it's paid with
+  // a pass (they signed in to use it).
+  const typed = !opts.byTeam && !b.pass_id && !['phone', 'manual', 'walk_in'].includes(b.source)
+  let found: FoundContact | null = null, conversationId: string | null = null
   if (b.invite_id) {
     try {
       const { data: inv } = await db.from('booking_invites').select('id, company_id, contact_id, conversation_id, used_count').eq('id', b.invite_id).maybeSingle()
       if (inv && inv.company_id === b.company_id) {
-        contactId = inv.contact_id || null
         conversationId = inv.conversation_id || null
         await db.from('booking_invites').update({ used_count: (inv.used_count || 0) + 1 }).eq('id', inv.id)
-        if (contactId) await ensureContact(db, b.company_id, { name: b.customer_name || '', email: b.customer_email, phone: b.customer_phone }, contactId)
+        if (inv.contact_id) {
+          // A link the business sent reached this customer, unless it went to
+          // someone in a chat who only typed that they're them.
+          const [{ data: cv }, { data: ct }] = await Promise.all([
+            conversationId ? db.from('conversations').select('visitor_id, created_at').eq('id', conversationId).maybeSingle() : { data: null },
+            db.from('contacts').select('created_at').eq('id', inv.contact_id).maybeSingle(),
+          ])
+          found = await ensureContact(db, b.company_id, person, { typed: typed && onlyTypedOn(cv, ct), knownId: inv.contact_id })
+        }
       }
     } catch {}
   }
   // Already linked (a repeat visit copies its customer from the first one).
-  if (!contactId && b.contact_id) contactId = await ensureContact(db, b.company_id, { name: b.customer_name || '', email: b.customer_email, phone: b.customer_phone }, b.contact_id)
+  if (!found?.id) found = await ensureContact(db, b.company_id, person, { typed, knownId: b.contact_id })
+  const contactId = found.id
   if (!conversationId && b.conversation_id) conversationId = b.conversation_id
-  const made: { created?: boolean } = {}
-  if (!contactId) contactId = await ensureContact(db, b.company_id, { name: b.customer_name || '', email: b.customer_email, phone: b.customer_phone }, undefined, made)
-  if (!conversationId) conversationId = await ensureConversation(db, b.company_id, contactId, b)
+  if (!conversationId) {
+    try { conversationId = await formConversation(db, b.company_id, { contact: found.contact, typed: typed && !found.created, ...person, fallback: 'Booking' }) } catch {}
+  }
   bk.contact_id = contactId; bk.conversation_id = conversationId
   if (b.chat_payment_id && conversationId) { try { await db.from('chat_payments').update({ conversation_id: conversationId }).eq('id', b.chat_payment_id) } catch {} }
 
@@ -766,7 +769,7 @@ export async function confirmBooking(db: any, bookingId: string, opts: { origin:
     // gets the contact, so their orders that week are credited too. Analytics only.
     if (!opts.quiet) try {
       const clickRef = opts.clickRef || b.source_click_id || null
-      if (clickRef) await stitchLinkClick(db, { companyId: b.company_id, clickRef, contactId, contactIsNew: !!made.created, at: Date.parse(b.created_at) || Date.now() })
+      if (clickRef) await stitchLinkClick(db, { companyId: b.company_id, clickRef, contactId, contactIsNew: found.created, at: Date.parse(b.created_at) || Date.now() })
       await attributeBookingToLinks({
         db, companyId: b.company_id, contactId, bookingId: b.id, clickRef,
         paidCents: b.amount_due_cents || 0, paid: !!opts.paid, currency: b.currency, bookedAt: b.created_at,
@@ -819,7 +822,8 @@ export async function confirmBooking(db: any, bookingId: string, opts: { origin:
     if (opts.byTeam) {
       await systemNote(db, bk, `📅 ${isTable ? 'Table booked' : 'Booked'} by the team: ${b.service_name}${who} — ${whenText(b)}`)
     } else {
-      await systemNote(db, bk, `📅 ${isTable ? 'Table booked online' : 'Booked online'}: ${b.service_name}${who} — ${whenText(b)}`)
+      const left = notSaved(found.contact, person)
+      await systemNote(db, bk, `📅 ${isTable ? 'Table booked online' : 'Booked online'}: ${b.service_name}${who} — ${whenText(b)}${left ? `. ${left.text}` : ''}`, left?.metadata)
       await notifyCompany({ db, companyId: b.company_id, type: 'booking', conversationId: conversationId || undefined, message: `${isTable ? '🍽️ New reservation' : '📅 New booking'}: ${b.customer_name || 'A customer'} — ${b.service_name}${who}, ${whenText(b)}` })
     }
     if (!isTable) emitIntegrationEvent(b.company_id, 'booking.created', bookingEvent(bk, `New booking: ${b.service_name} · ${b.customer_name || 'a customer'}`), { db })

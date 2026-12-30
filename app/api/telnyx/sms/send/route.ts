@@ -324,7 +324,7 @@ export async function POST(req: NextRequest) {
         channel: 'sms',
         // Record the mobile we texted, so the customer's REPLY fast-path matches
         // back to THIS conversation instead of spawning a new "+61…" thread.
-        sms_number: dest,
+        sms_number: e164,
         sms_enabled: true,
       }).eq('id', conversationId)
       const [inserted] = await Promise.all([insertP, convP])

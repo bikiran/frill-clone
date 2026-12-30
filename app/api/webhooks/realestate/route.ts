@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
 import { logWebhookEvent } from '@/lib/webhook-log'
 import { getLead, getEnquiryByUrl, verifyWebhookSignature } from '@/lib/rea'
+import { formVisitor } from '@/lib/typed-details'
 
 export const dynamic = 'force-dynamic'
 
@@ -151,6 +152,7 @@ async function ingestEnquiry(db: any, companyId: string, body: any) {
       contact = (data || []).find((c: any) => c.phone && digits(c.phone).slice(-9) === d9) || null
     }
   }
+  const had = !!contact
   if (!contact) {
     const { data: created } = await db.from('contacts').insert({
       company_id: companyId, name: name || email || phone || 'RealEstate enquiry',
@@ -179,6 +181,9 @@ async function ingestEnquiry(db: any, companyId: string, body: any) {
     const { data: newConv } = await db.from('conversations').insert({
       company_id: companyId, channel: 'realestate', subject,
       contact_id: contact?.id || null, status: 'open',
+      // Someone typed the email or mobile of a customer the business already had:
+      // what else they give isn't saved on them (lib/typed-details).
+      ...(had ? { visitor_id: formVisitor() } : {}),
       is_unread: true, unread_count: 1,
       last_message: content.slice(0, 200), last_message_at: new Date().toISOString(),
     }).select().maybeSingle()

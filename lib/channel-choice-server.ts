@@ -54,7 +54,7 @@ export async function smsConsentFor(db: any, companyId: string, phone: string | 
   } catch { return 'unknown' }
 }
 
-/** A conversation the website chat started (app/api/widget/start): only the widget sets visitor_id. */
+/** A conversation the website chat started (app/api/widget/start), or one from a public form (lib/typed-details): what's on it is only what was typed. */
 const isWidgetConversation = (c: any) => !!c && (!!c.visitor_id || String(c.channel || '').toLowerCase() === 'widget')
 
 /**

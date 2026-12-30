@@ -11,6 +11,8 @@ import { backInStockEmailHtml } from '@/lib/booking-email'
 import { hidesPoweredBy } from '@/lib/branding'
 import { shortenUrl } from '@/lib/short-link'
 import { phoneKey } from '@/lib/phone'
+import { emailTaken, formConversation } from '@/lib/form-contact'
+import { notSaved } from '@/lib/typed-details'
 export { requireCompanyAccess } from '@/lib/company-access'
 
 export const DEFAULT_WAITLIST_TEMPLATE =
@@ -39,24 +41,15 @@ function fillTemplate(tpl: string, v: { name: string; item: string; business: st
     .trim()
 }
 
+/** Did the customer type this entry's details themselves (a store's sign-up form, a chat with the AI), or did the team? */
+const typedByThem = (row: any) => !['inbox', 'widget', 'manual'].includes(row.source)
+
 // The customer's most recent conversation, or a new SMS thread, so the
 // notification (and any reply) lands in the inbox against the right person.
 async function ensureConversation(db: any, companyId: string, row: any, contact: any, phone: string | null): Promise<string | null> {
-  if (row.conversation_id) return row.conversation_id
-  if (contact?.id) {
-    const { data } = await db.from('conversations').select('id')
-      .eq('company_id', companyId).eq('contact_id', contact.id)
-      .order('last_message_at', { ascending: false }).limit(1)
-    if (data?.[0]?.id) return data[0].id
-  }
-  const { data: created } = await db.from('conversations').insert({
-    company_id: companyId, channel: phone ? 'sms' : 'email',
-    subject: contact?.name || row.customer_name || phone || row.email || 'Waitlist',
-    contact_id: contact?.id || null, status: 'open',
-    sms_number: phone || null, sms_enabled: !!phone,
-    last_message: '', last_message_at: new Date().toISOString(),
-  }).select('id').maybeSingle()
-  return created?.id || null
+  return row.conversation_id || formConversation(db, companyId, {
+    contact, typed: typedByThem(row), name: contact?.name || row.customer_name, phone, email: row.email, fallback: 'Waitlist',
+  })
 }
 
 /**
@@ -98,7 +91,8 @@ export async function openWaitlistConversation(db: any, companyId: string, entry
       }
     }
     if (!contact) {
-      const base = { company_id: companyId, name: row.customer_name || null, phone: row.phone, email: row.email || null, source: 'waitlist' }
+      const email = typedByThem(row) && await emailTaken(db, companyId, row.email) ? null : row.email || null
+      const base = { company_id: companyId, name: row.customer_name || null, phone: row.phone, email, source: 'waitlist' }
       let { data: created, error } = await db.from('contacts').insert({ ...base, phone_norm: key || null }).select('id, name, phone, email').maybeSingle()
       if (error) ({ data: created } = await db.from('contacts').insert(base).select('id, name, phone, email').maybeSingle())
       contact = created
@@ -114,11 +108,16 @@ export async function openWaitlistConversation(db: any, companyId: string, entry
   }
   if (!contact) return { error: 'This customer has no mobile or email to chat on.' }
 
-  // Fill gaps on the contact only, never overwrite what's saved.
+  // Fill gaps on the contact only, never overwrite what's saved. What they typed
+  // themselves isn't saved on a customer the business already had
+  // (lib/typed-details): the note below has it for the team.
   const fill: any = {}
   if (!contact.name && row.customer_name) fill.name = row.customer_name
-  if (!contact.email && row.email) fill.email = row.email
-  if (!contact.phone && row.phone) fill.phone = row.phone
+  if (!typedByThem(row)) {
+    if (!contact.email && row.email) fill.email = row.email
+    if (!contact.phone && row.phone) fill.phone = row.phone
+  }
+  const left = notSaved({ ...contact, ...fill }, row)
   if (Object.keys(fill).length) { try { await db.from('contacts').update(fill).eq('id', contact.id) } catch {} }
 
   const phone = row.phone || contact.phone || null
@@ -137,8 +136,8 @@ export async function openWaitlistConversation(db: any, companyId: string, entry
       const when = new Date(row.created_at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })
       await db.from('messages').insert({
         conversation_id: conversationId, company_id: companyId, sender_type: 'system', is_internal: true,
-        content: `Waiting for ${row.item_name} — joined the back-in-stock waitlist${row.source === 'website' ? ' on your website' : ''} on ${when}.`,
-        metadata: { internal: true, waitlist: true, waitlist_id: row.id, waitlist_href: `/admin/waitlists?entry=${row.id}`, item_name: row.item_name },
+        content: `Waiting for ${row.item_name} — joined the back-in-stock waitlist${row.source === 'website' ? ' on your website' : ''} on ${when}.${left ? ` ${left.text}` : ''}`,
+        metadata: { internal: true, waitlist: true, waitlist_id: row.id, waitlist_href: `/admin/waitlists?entry=${row.id}`, item_name: row.item_name, ...left?.metadata },
       })
     }
   } catch {}

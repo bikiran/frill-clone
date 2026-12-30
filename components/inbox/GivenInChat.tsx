@@ -1,7 +1,7 @@
 'use client'
 
-// A mobile, email or address the visitor of a website chat gave, when the chat
-// is linked to a customer the business already had (lib/typed-details). Anyone
+// A mobile, email or address given in a website chat or on a public form, when
+// it's linked to a customer the business already had (lib/typed-details). Anyone
 // can type someone's email, so it isn't saved until someone on the team adds it.
 
 import { useState } from 'react'
@@ -27,8 +27,8 @@ export default function GivenInChat() {
 
   const first = String(contact!.name || '').trim().split(/\s+/)[0] || 'this customer'
   return (
-    <div className="cpd-given" role="group" aria-label="Given in the chat">
-      <p className="cpd-given-h">Given in the chat, not checked</p>
+    <div className="cpd-given" role="group" aria-label="Given, not checked">
+      <p className="cpd-given-h">Given, not checked</p>
       {rows.map(g => (
         <div key={g.field} className="cpd-row">
           <span className="cpd-ic">{CPD_ICON[g.field]}</span>
@@ -43,7 +43,7 @@ export default function GivenInChat() {
           </button>
         </div>
       ))}
-      <p className="cpd-given-p">Anyone can type {first}’s details in a chat. Add {rows.length > 1 ? 'these' : 'this'} only if you’re sure, as order updates and deliveries use what’s saved.</p>
+      <p className="cpd-given-p">Anyone can type {first}’s details in a chat or on a form. Add {rows.length > 1 ? 'these' : 'this'} only if you’re sure, as order updates and deliveries use what’s saved.</p>
     </div>
   )
 }
