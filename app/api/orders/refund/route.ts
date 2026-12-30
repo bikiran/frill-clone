@@ -2,6 +2,7 @@ import { guardRefund, guardBody, isRefused } from '@/lib/refund-guard'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { deliverAutomatedMessage } from '@/lib/channel-fallback'
+import { customerNumber } from '@/lib/chat-identity'
 import { wantsNotify, quietMetaValue, holdCustomerNotice, releaseCustomerNotice, QUIET_META_KEY, QUIET_NOTE } from '@/lib/order-notify'
 import { resolveShopifyOrderRef, shopifyRefund, ShopifyActionError } from '@/lib/shopify-order-actions'
 import { readStoreJson } from '@/lib/store-response'
@@ -277,11 +278,11 @@ export async function POST(req: NextRequest) {
       try {
         const [{ data: company }, { data: conv }] = await Promise.all([
           db.from('companies').select('name, order_chat_automation').eq('id', companyId).maybeSingle(),
-          db.from('conversations').select('id, contact_id, sms_number').eq('id', conversationId).maybeSingle(),
+          db.from('conversations').select('id, company_id, contact_id, sms_number, visitor_id, created_at').eq('id', conversationId).maybeSingle(),
         ])
         let contact: any = null
         if (conv?.contact_id) {
-          const { data: c } = await db.from('contacts').select('name, phone, email').eq('id', conv.contact_id).maybeSingle()
+          const { data: c } = await db.from('contacts').select('id, name, phone, email, created_at').eq('id', conv.contact_id).maybeSingle()
           contact = c
         }
 
@@ -313,7 +314,7 @@ export async function POST(req: NextRequest) {
         const origin = process.env.NEXT_PUBLIC_SITE_URL || 'https://colvy.com'
         const d = await deliverAutomatedMessage({
           companyId, conversationId, text: body,
-          phone: contact?.phone || conv?.sms_number || null,
+          phone: contact?.phone || await customerNumber(db, conv, contact),
           email: contact?.email || null,
           senderName: businessName,
           subject: `Update on your order #${orderLabel}`,

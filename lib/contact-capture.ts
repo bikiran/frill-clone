@@ -1,5 +1,6 @@
 // Server-side "Colvy AI" contact capture for inbound SMS.
 import { modelFor, trackAi } from '@/lib/ai-models'
+import { onlyTypedOn } from '@/lib/typed-details'
 //
 // When a customer texts in, we extract their details from the message and
 // create/link a contact — so a first-time texter like "Good day, its Dylan here
@@ -48,6 +49,14 @@ export async function findContactByPhone(db: any, companyId: string, phone: stri
     if (hit) return hit
   } catch {}
   return null
+}
+
+/** Was this number only typed in a website chat linked to a customer you already
+ *  had (lib/typed-details)? Not if it's the customer's own, or another mobile
+ *  the team confirmed is theirs (lib/same-customer). */
+export async function onlyTypedNumber(db: any, companyId: string, conv: any, contact: any, number: string | null | undefined): Promise<boolean> {
+  if (!number || !onlyTypedOn(conv, contact) || digitsOf(number) === digitsOf(contact.phone)) return false
+  return (await findContactByPhone(db, companyId, number))?.id !== contact.id
 }
 
 /** Is any contact with this number blocked in this workspace? (Blocking used to
@@ -160,8 +169,9 @@ export async function captureContactFromSms(params: {
 
   // Resolve the conversation's current contact link.
   let contactId: string | null = null
+  let conv: any = null
   try {
-    const { data: conv } = await db.from('conversations').select('contact_id').eq('id', conversationId).eq('company_id', companyId).maybeSingle()
+    ;({ data: conv } = await db.from('conversations').select('contact_id, visitor_id, created_at').eq('id', conversationId).eq('company_id', companyId).maybeSingle())
     contactId = conv?.contact_id || null
   } catch { return noop }
 
@@ -176,7 +186,7 @@ export async function captureContactFromSms(params: {
   // ── Existing contact: fill only empty fields, mark them as AI-added ─────────
   if (contactId) {
     try {
-      const { data: c } = await db.from('contacts').select('name, phone, suburb, email, ai_saved_fields, ai_rejected').eq('id', contactId).maybeSingle()
+      const { data: c } = await db.from('contacts').select('name, phone, suburb, email, ai_saved_fields, ai_rejected, created_at').eq('id', contactId).maybeSingle()
       const patch: Record<string, any> = {}
       const marks = new Set<string>((c?.ai_saved_fields as string[]) || [])
       // Values a human already cleared/corrected for this field — never re-fill
@@ -184,10 +194,11 @@ export async function captureContactFromSms(params: {
       const rejected = (c?.ai_rejected && typeof c.ai_rejected === 'object') ? (c.ai_rejected as Record<string, any>) : {}
       const isRejected = (field: string, val: string) =>
         Array.isArray(rejected[field]) && rejected[field].some((v: any) => String(v).trim().toLowerCase() === val.trim().toLowerCase())
+      const typed = await onlyTypedNumber(db, companyId, conv, c && { ...c, id: contactId }, from)
       if (!c?.name && details.name && !isRejected('name', details.name)) { patch.name = details.name; marks.add('name') }
-      if (!c?.suburb && details.suburb && !isRejected('suburb', details.suburb)) { patch.suburb = details.suburb; marks.add('suburb') }
-      if (!c?.email && details.email && !isRejected('email', details.email)) { patch.email = details.email; marks.add('email') }
-      if (!c?.phone && fromDigits) { patch.phone = from }
+      if (!typed && !c?.suburb && details.suburb && !isRejected('suburb', details.suburb)) { patch.suburb = details.suburb; marks.add('suburb') }
+      if (!typed && !c?.email && details.email && !isRejected('email', details.email)) { patch.email = details.email; marks.add('email') }
+      if (!typed && !c?.phone && fromDigits) { patch.phone = from }
       if (Object.keys(patch).length) {
         patch.ai_saved_fields = Array.from(marks)
         patch.updated_at = new Date().toISOString()

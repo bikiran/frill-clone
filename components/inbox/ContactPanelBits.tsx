@@ -38,6 +38,16 @@ export const CPD_CSS = `
 .cpd-chip{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 11px;border:none;border-radius:999px;background:#f4f4f5;color:#52525b;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;transition:background .15s,color .15s}
 .cpd-chip:hover{background:#ebebee;color:#18181b}
 .cpd-chip::before,.cpd-li::before,.cpd-li *::before{display:none!important}
+.cpd-given{margin-top:10px;padding:9px 0 10px;border-radius:16px;background:var(--peach,#fff4ee)}
+.cpd-given-h{margin:0;padding:0 12px 2px;font-size:12px;font-weight:600;color:var(--ink,#18181b)}
+.cpd-given-p{margin:0;padding:4px 12px 0;font-size:12px;line-height:1.45;color:var(--slate,#6b7280)}
+.cpd-given .cpd-row{padding-right:8px;gap:8px}
+.cpd-given .cpd-row+.cpd-row{box-shadow:none}
+.cpd-given .cpd-val{color:var(--ink,#18181b);cursor:default}
+.cpd-given-add{height:28px;padding:0 13px;border:none;border-radius:999px;background:var(--coral,#f2551d);color:#fff;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
+.cpd-given-add:disabled{opacity:.6;cursor:wait}
+.cpd-given-no{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:none;border-radius:999px;background:none;color:var(--slate,#6b7280);cursor:pointer}
+.cpd-given-no:hover{background:rgba(0,0,0,.06)}
 .cpd-list{border-radius:16px;background:#f6f6f7;padding:3px 0;margin-top:14px}
 .cpd-li{position:relative;display:flex;align-items:center;gap:10px;width:100%;min-height:42px;padding:6px 12px;border:none;background:none;font:inherit;text-align:left;color:#18181b;cursor:pointer;border-radius:12px}
 .cpd-li+.cpd-li{box-shadow:0 -1px 0 #ececee}

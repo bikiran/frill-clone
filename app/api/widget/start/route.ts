@@ -9,6 +9,7 @@ import { stitchLinkClick } from '@/lib/link-stitch'
 import { ilikeExact, exactEmailRow } from '@/lib/phone'
 import { planAllows } from '@/lib/plan-gate'
 import { checkChatDetails } from '@/lib/chat-details'
+import { onlyTypedOn } from '@/lib/typed-details'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,7 +37,8 @@ const STARTS_PER_MINUTE = 5
  * public key. The behaviour here is deliberately identical to what it replaces:
  *
  *   • match an existing contact on email, then on the last 8 phone digits
- *   • fill in blanks on that contact, never overwrite what's already there
+ *   • never overwrite what's on that contact, and only fill in its email or
+ *     mobile when this browser's own chat made it (lib/typed-details)
  *   • reuse the most recent conversation this browser started with them,
  *     reopening it if it was closed (never another channel's thread)
  *   • note the reopen on the timeline so the agent sees why it came back
@@ -87,14 +89,14 @@ export async function POST(req: NextRequest) {
 
     if (email) {
       const { data } = await db.from('contacts')
-        .select('id, name, email, phone').eq('company_id', companyId)
+        .select('id, name, email, phone, created_at').eq('company_id', companyId)
         .ilike('email', ilikeExact(email)).limit(10)
       existing = exactEmailRow(data, email)
     }
     if (!existing && last8) {
       // Match on the last 8 digits so 0405… and +61405… are the same person.
       const { data } = await db.from('contacts')
-        .select('id, name, email, phone').eq('company_id', companyId)
+        .select('id, name, email, phone, created_at').eq('company_id', companyId)
         .ilike('phone', `%${last8}%`).limit(20)
       existing = (data || []).find((c: any) =>
         (c.phone || '').replace(/\D/g, '').slice(-8) === last8) || null
@@ -103,13 +105,7 @@ export async function POST(req: NextRequest) {
     let contactCreated = false
     if (existing) {
       contactId = existing.id
-      const patch: any = {}
-      if (!existing.email && email) patch.email = email
-      if (!existing.phone && phone) patch.phone = phone
-      if (!existing.name && name) patch.name = name
-      if (Object.keys(patch).length) {
-        await db.from('contacts').update(patch).eq('id', existing.id)
-      }
+      if (!existing.name && name) await db.from('contacts').update({ name }).eq('id', existing.id)
     } else if (email || phone) {
       const { data: created } = await db.from('contacts').insert({
         company_id: companyId, name, email, phone, source: 'widget',
@@ -133,6 +129,12 @@ export async function POST(req: NextRequest) {
         .order('last_message_at', { ascending: false }).limit(1)
       if (prior?.[0]?.id) {
         const p = prior[0]
+        if (existing && !onlyTypedOn(p, existing)) {
+          const patch: any = {}
+          if (!existing.email && email) patch.email = email
+          if (!existing.phone && phone) patch.phone = phone
+          if (Object.keys(patch).length) await db.from('contacts').update(patch).eq('id', existing.id)
+        }
         // Where the team reads it now, if this chat was merged. The visitor keeps
         // their own chat id and key (lib/widget-access leads on from it), and that
         // conversation keeps its own texting number.

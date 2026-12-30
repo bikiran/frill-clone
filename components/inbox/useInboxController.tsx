@@ -51,6 +51,7 @@ import { composerSubject } from '@/lib/email-subject'
 import { GATED, replyNeedsInbox } from '@/lib/plan-gate'
 import { splitPosCopies } from '@/lib/pos-sale-key'
 import { phoneKey, emailKey, ilikeExact, exactEmailRow } from '@/lib/phone'
+import { REACHES_THEM, onlyTypedOn } from '@/lib/typed-details'
 import { formatPhone } from '@/lib/command-centre'
 import { colvyMatchesSearch } from '@/lib/colvy-search'
 import { prextyImages as fetchPrextyImages } from '@/lib/prexty-images-client'
@@ -6477,7 +6478,10 @@ export function useInboxController() {
   const autoSaveAiField = async (conv: any, field: string, value: string) => {
     let contactId = conv.contact_id || conv.contacts?.id
     if (contactId) {
-      const { data: existing } = await (supabase as any).from('contacts').select(`${field}, ai_saved_fields`).eq('id', contactId).maybeSingle()
+      const { data: existing } = await (supabase as any).from('contacts').select(`${field}, ai_saved_fields, created_at`).eq('id', contactId).maybeSingle()
+      // Given in a website chat linked to a customer you already had: the panel
+      // offers it instead (GivenInChat), since anyone can type their email.
+      if (REACHES_THEM.includes(field) && onlyTypedOn(conv, existing)) return
       let current = existing?.[field]
       // Contacts created from a chat carry a placeholder name ("Visitor", or the
       // raw phone number). A real name should replace those — but a name someone
@@ -7129,7 +7133,7 @@ export function useInboxController() {
     convertAbandonedCart, copyChatLink, copyConvLink, copyField, couponAmount, couponCode,
     couponExpiry, couponOneTime, couponSaving, couponType, createReviewLink, createTicket, ctxMenu,
     customDateFor, deleteScheduled, deliverToCustomer, dictatedRef, discardTicket,
-    dismissAbandonedCart, dismissSalePrompt, doaMatch, downloadInvoice, draft, editContact,
+    dismissAbandonedCart, dismissAiField, dismissSalePrompt, doaMatch, downloadInvoice, draft, editContact,
     editField, editFieldValue, editOrder, editOrderData, editOrderLoading, editOrderSaving,
     editingScheduled, emailDraftText, emailFromLabel, emailGalleryMedia, emailSignature,
     showPendingMessage, settlePendingMessage, dropPendingMessage,

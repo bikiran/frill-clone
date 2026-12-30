@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { requireCompanyAccess } from '@/lib/company-access'
 import { deliverAutomatedMessage, recordDelivery } from '@/lib/channel-fallback'
+import { customerNumber } from '@/lib/chat-identity'
 
 export const dynamic = 'force-dynamic'
 
@@ -234,7 +235,7 @@ export async function POST(req: NextRequest) {
         ])
         const contactId = event.contact_id || conv?.contact_id
         const { data: contact } = contactId
-          ? await db.from('contacts').select('phone, email').eq('id', contactId).eq('company_id', companyId).maybeSingle()
+          ? await db.from('contacts').select('id, phone, email, created_at').eq('id', contactId).eq('company_id', companyId).maybeSingle()
           : { data: null }
 
         const { data: msg } = await db.from('messages').insert({
@@ -249,7 +250,7 @@ export async function POST(req: NextRequest) {
         // The thread is only the record: it reaches them by text or email.
         await recordDelivery(db, msg?.id, await deliverAutomatedMessage({
           companyId, conversationId: event.conversation_id, text,
-          phone: contact?.phone || conv?.sms_number || null, email: contact?.email || null,
+          phone: contact?.phone || await customerNumber(db, conv, contact), email: contact?.email || null,
           preferChannel: 'auto', newCustomerDefault: 'email', sendingHours: true, threadMessageId: msg?.id || null,
           senderName: company?.name || 'Support', subject: 'Your delivery',
           origin: process.env.NEXT_PUBLIC_SITE_URL || 'https://colvy.com', db,
