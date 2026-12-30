@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server'
 import { isMissingRepeatSchema } from '@/lib/jobs/repeat-server'
 import { audit } from '@/lib/activity-logging'
 import { ensureContact } from '@/lib/booking'
+import { notSaved } from '@/lib/typed-details'
 import { isJobStatus } from '@/lib/jobs/status'
 import { answerToPlainText, stripReservedAnswers } from '@/lib/form-logic'
 import {
@@ -129,9 +130,12 @@ export async function POST(req: NextRequest) {
       if (already) return json({ job: already, existing: true })
       bookingId = b.id
       conversationId = b.conversation_id || null
-      contactId = contactId || b.contact_id || await ensureContact(db, companyId, { name: b.customer_name || '', email: b.customer_email || null, phone: b.customer_phone || null }, undefined, undefined, 'job')
+      contactId = contactId || b.contact_id || (await ensureContact(db, companyId, { name: b.customer_name || '', email: b.customer_email || null, phone: b.customer_phone || null }, { typed: true, source: 'job' })).id
       title = title || clip(`${b.service_name || 'Job'}${b.customer_name ? ` for ${b.customer_name}` : ''}`, 160)
-      description = description || clip(b.notes, 4000)
+      // The mobile or email on the booking, when it isn't saved on the customer.
+      const { data: c } = contactId ? await db.from('contacts').select('id, name, phone, email').eq('company_id', companyId).eq('id', contactId).maybeSingle() : { data: null }
+      const left = notSaved(c, { phone: b.customer_phone, email: b.customer_email })
+      description = [description || clip(b.notes, 4000), left?.text].filter(Boolean).join('\n')
       address = address || b.address || b.location_label || null
       start = start || b.starts_at || null
       end = end || b.ends_at || null
@@ -165,13 +169,13 @@ export async function POST(req: NextRequest) {
       description = description || lines.join('\n').slice(0, 6000)
       title = title || clip(`${form.title || 'Form'}${name ? ` — ${name}` : ''}`, 160)
       address = address || clip(addr, 300) || null
-      if (!contactId && (email || phone)) contactId = await ensureContact(db, companyId, { name, email: email || null, phone: phone || null }, undefined, undefined, 'job')
+      if (!contactId && (email || phone)) contactId = (await ensureContact(db, companyId, { name, email: email || null, phone: phone || null }, { typed: true, source: 'job' })).id
     }
 
     // A customer typed into the new-job form.
     if (!contactId && body.contact && (body.contact.email || body.contact.phone || body.contact.name)) {
       const c = body.contact
-      contactId = await ensureContact(db, companyId, { name: clip(c.name, 120), email: clip(c.email, 200) || null, phone: clip(c.phone, 40) || null }, undefined, undefined, 'job')
+      contactId = (await ensureContact(db, companyId, { name: clip(c.name, 120), email: clip(c.email, 200) || null, phone: clip(c.phone, 40) || null }, { typed: false, source: 'job' })).id
     }
     // Any id handed in must belong to this workspace.
     if (contactId) {

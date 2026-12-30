@@ -6,6 +6,7 @@ import { cleanClickRef } from '@/lib/link-channels'
 import { stitchLinkClick } from '@/lib/link-stitch'
 import { ilikeExact, exactEmailRow } from '@/lib/phone'
 import { checkBurst, callerKey } from '@/lib/rate-limit'
+import { formVisitor } from '@/lib/typed-details'
 
 export const dynamic = 'force-dynamic'
 
@@ -81,6 +82,9 @@ export async function POST(req: NextRequest) {
         company_id: companyId, channel: 'form', subject,
         assigned_location_id: form.location_id || null,
         contact_id: contactId, status: 'open',
+        // Someone typed the email of a customer the business already had: the
+        // rest of what they typed isn't saved on them (lib/typed-details).
+        ...(contactId && !contactCreated ? { visitor_id: formVisitor() } : {}),
         is_unread: true, unread_count: 1,
         last_message: content.slice(0, 200), last_message_at: new Date().toISOString(),
       }).select('id').maybeSingle()

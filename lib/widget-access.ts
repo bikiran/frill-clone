@@ -59,7 +59,8 @@ export async function visitorConversation(
   const { data: conv } = await db.from('conversations').select('*').eq('id', conversationId).maybeSingle()
   const c = conv as any
   if (!c || c.company_id !== companyId) return null
-  // Moved on to texts, email or calls: only the widget's own (it alone sets visitor_id).
+  // Moved on to texts, email or calls: only the widget's own. (A form's has a
+  // visitor_id too, that no browser is ever given: lib/typed-details.)
   if (!WIDGET_CHANNELS.has(String(c.channel || '').toLowerCase()) && !c.visitor_id) return null
   const visitor = (req.headers.get('x-colvy-visitor') || '').trim()
   if (!chatKeyMatches(req.headers.get('x-colvy-chat'), conversationId) && !(visitor && c.visitor_id && visitor === c.visitor_id)) return null

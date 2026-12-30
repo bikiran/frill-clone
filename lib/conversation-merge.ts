@@ -27,6 +27,7 @@
 
 import { lastTextedNumber } from '@/lib/reply-number'
 import { phoneKey } from '@/lib/phone'
+import { fromForm } from '@/lib/typed-details'
 
 export type MergeOutcome =
   | { ok: true; conversation: any; moved: number; followsLater: boolean }
@@ -59,7 +60,7 @@ export async function mergeConversations(db: any, o: { companyId: string; source
   let chatIds: string[] | null = null
   // Also when it went on by text or email: which of them were said in the chat
   // is read from the messages (lib/chat-visible).
-  if (source.visitor_id) {
+  if (source.visitor_id && !fromForm(source)) {
     const { data } = await db.from('messages').select('id').eq('conversation_id', sourceId).order('created_at', { ascending: false }).limit(200)
     chatIds = (data || []).map((m: any) => m.id)
   }

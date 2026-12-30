@@ -136,7 +136,7 @@ export async function startPurchase(db: any, opts: {
   if (!product.active) return { ok: false, error: 'That pass isn’t on sale any more.', status: 404 }
   if (product.price_cents < 100) return { ok: false, error: 'That pass can’t be bought online. Ask us about it.', status: 400 }
   if (!stripeReady(company)) return { ok: false, error: 'This business hasn’t set up card payments yet, so passes can’t be bought online. Please contact them.', status: 400 }
-  const contactId = await ensureContact(db, company.id, opts.buyer, opts.contactId || undefined, undefined, 'pass')
+  const { id: contactId } = await ensureContact(db, company.id, opts.buyer, { typed: opts.source !== 'team', knownId: opts.contactId, source: 'pass' })
   const { data: pass, error } = await db.from('customer_passes').insert({
     company_id: company.id, product_id: (product as any).id, contact_id: contactId || null,
     customer_name: opts.buyer.name, customer_email: opts.buyer.email, customer_phone: opts.buyer.phone,
