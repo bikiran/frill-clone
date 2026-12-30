@@ -12,7 +12,7 @@ export const STAFF_ONLY_NOTIFICATION_TYPES: readonly string[] = [
   'chat', 'visitor', 'activity',
   'sms', 'email', 'facebook', 'instagram', 'whatsapp',
   'order', 'cart',
-  'booking', 'ticket', 'call', 'calendar',
+  'booking', 'ticket', 'call', 'calendar', 'agreement',
   'realestate', 'integration', 'agent_escalation',
   'mention', 'task_assigned', 'task_mention', 'task_comment', 'media_note',
   'conversation_assigned',

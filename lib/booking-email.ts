@@ -568,6 +568,48 @@ export function quoteEmailHtml(i: QuoteEmailInput): string {
   })
 }
 
+// ── An agreement to sign, and the signed copy ───────────────────────────────
+
+export type AgreementEmailInput = {
+  business: string; logoUrl?: string | null; accent?: string | null; hideBadge?: boolean
+  title: string; url: string
+  /** 'sign': please read and sign. 'signed': their copy. */
+  kind: 'sign' | 'signed'
+  /** The message the team wrote (plain text; the link is taken out of it). */
+  message?: string
+  resent?: boolean
+  /** "30 December 2026", the last day it can be signed. */
+  expires?: string | null
+  signedName?: string | null; signedWhen?: string | null; ref?: string | null
+  /** The signed wording (already cleaned HTML), so the copy doesn't depend on the link. */
+  html?: string | null; checks?: string[]
+}
+
+export function agreementEmailHtml(i: AgreementEmailInput): string {
+  const k = kit(i.accent), signed = i.kind === 'signed'
+  const rows: [string, string][] = signed
+    ? [['Signed by', i.signedName || ''], ['When', i.signedWhen || ''], ['Reference', i.ref || '']]
+    : i.expires ? [['Sign by', i.expires]] : []
+  const wording = signed && i.html ? `
+          <tr><td style="padding-top:26px">
+            <div class="cv-line" style="border-top:1px solid ${k.line};height:0;line-height:0;font-size:0">&nbsp;</div>
+            <div class="cv-sub" style="padding-top:16px;font:400 14px/1.6 ${k.font};color:${k.sub}">${i.html}${(i.checks || []).map(c => `<p>☑ ${esc(c)}</p>`).join('')}</div>
+          </td></tr>` : ''
+  return shell(k, {
+    business: i.business, logoUrl: i.logoUrl, hideBadge: i.hideBadge,
+    pill: signed ? { tone: 'good', text: 'Signed', mark: '✓' } : { tone: 'accent', text: i.resent ? 'Reminder' : 'To sign', mark: '●' },
+    headline: signed ? 'Your signed copy' : 'Please read and sign',
+    intro: signed ? `Thanks. This is your copy of what you signed with ${esc(i.business)}.` : paragraphs(i.message || '') || `${esc(i.business)} has sent you an agreement to read and sign.`,
+    blocks: [
+      summaryBlock(k, { label: i.title, rows: rows.filter(r => r[1]) }),
+      buttonBlock(k, i.url, signed ? 'View or print it' : 'Read and sign'),
+      wording,
+      finePrint(k, `Or open this link: ${i.url}`),
+    ],
+    preheader: signed ? `Signed: ${i.title}` : `${i.title} · from ${i.business}`,
+  })
+}
+
 // ── An invoice, or a reminder about one (Jobs & quotes) ─────────────────────
 
 export type InvoiceEmailInput = {

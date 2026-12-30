@@ -123,11 +123,13 @@ export function PriceListMenu({ items, onPick, onClose }: { items: any[]; onPick
  * link. The server previews the message (with the link) first, so what's
  * shown is what goes.
  */
-export function SendDialog({ endpoint, companyId, title, noun, contact, conversation, extra, linkHint, onClose, onSent }: {
-  endpoint: string; companyId: string; title: string; noun: 'quote' | 'invoice'; contact: any; conversation: any
+export function SendDialog({ endpoint, companyId, title, noun, contact, conversation, noText, extra, linkHint, onClose, onSent }: {
+  endpoint: string; companyId: string; title: string; noun: 'quote' | 'invoice' | 'agreement'; contact: any; conversation: any
+  /** Why it can't go by text (the Text tab is left out). */
+  noText?: string
   extra?: Record<string, any>; linkHint?: string; onClose: () => void; onSent: (r: any) => void
 }) {
-  const [channel, setChannel] = useState<'sms' | 'email' | 'link'>(contact?.phone ? 'sms' : contact?.email ? 'email' : 'link')
+  const [channel, setChannel] = useState<'sms' | 'email' | 'link'>(contact?.phone && !noText ? 'sms' : contact?.email ? 'email' : 'link')
   const [to, setTo] = useState('')
   const [message, setMessage] = useState('')
   const [subject, setSubject] = useState('')
@@ -156,10 +158,11 @@ export function SendDialog({ endpoint, companyId, title, noun, contact, conversa
       <button type="button" className="ak-btn go" onClick={send} disabled={busy || !message}>{busy ? 'Sending…' : channel === 'link' ? 'Mark sent & copy link' : channel === 'sms' ? 'Send text' : 'Send email'}</button>
     </>}>
       <div className="ak-seg" role="tablist" aria-label="Send by" style={{ alignSelf: 'flex-start' }}>
-        <button type="button" className={channel === 'sms' ? 'on' : ''} onClick={() => setChannel('sms')}>Text</button>
+        {!noText && <button type="button" className={channel === 'sms' ? 'on' : ''} onClick={() => setChannel('sms')}>Text</button>}
         <button type="button" className={channel === 'email' ? 'on' : ''} onClick={() => setChannel('email')}>Email</button>
         <button type="button" className={channel === 'link' ? 'on' : ''} onClick={() => setChannel('link')}>Copy link</button>
       </div>
+      {noText && <p className="ak-hint" style={{ margin: 0 }}>{noText}</p>}
       {channel !== 'link' && (
         <div>
           <label className="ak-label" htmlFor="sq-to">{channel === 'sms' ? 'Mobile' : 'Email'}</label>

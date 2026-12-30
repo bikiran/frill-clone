@@ -46,6 +46,7 @@ export function notificationPath(n: any, now: number = Date.now()): string {
     }
     case 'task': case 'task_assigned': case 'task_comment': return link || '/admin/tasks'
     case 'booking': return link || (conv ? inbox : '/admin/bookings')
+    case 'agreement': return link || '/admin/agreements'
     case 'calendar': return link || (conv ? inbox : '/admin/calendar')
     case 'integration': return link || '/admin/integrations'
     case 'chat': case 'sms': case 'call': case 'email': case 'whatsapp': case 'messenger': case 'instagram':

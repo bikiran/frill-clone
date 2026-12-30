@@ -102,7 +102,7 @@ export function toTenantBrand(company: any, settings?: any): TenantBrand | null 
 export type TenantPage =
   | 'board' | 'roadmap' | 'announcements' | 'feedback'
   | 'help' | 'help-article' | 'help-ticket'
-  | 'book' | 'booking' | 'reserve' | 'account' | 'receipt'
+  | 'book' | 'booking' | 'reserve' | 'account' | 'receipt' | 'sign'
   | 'poll' | 'survey' | 'form' | 'contact-form'
   | 'profile' | 'note' | 'media'
   | 'redirect'
@@ -198,6 +198,7 @@ function titleFor(input: TenantMetaInput): { title: string; siteName: string } {
     case 'reserve': return { title: join('Book a table', name), siteName: name || 'Book a table' }
     case 'account': return { title: join('Your account', name), siteName: name || 'Your account' }
     case 'receipt': return { title: join('Your receipt', name), siteName: name || 'Your receipt' }
+    case 'sign': return { title: join('Read and sign', name), siteName: name || 'Read and sign' }
     case 'poll': return { title: join(rec || 'Poll', name), siteName: name || 'Poll' }
     case 'survey': return { title: join(rec || 'Survey', name), siteName: name || 'Survey' }
     case 'form':
@@ -230,6 +231,7 @@ function descriptionFor(input: TenantMetaInput): string {
     case 'reserve': return name ? `Book a table at ${name} online.` : 'Book a table online.'
     case 'account': return name ? `Your bookings, orders, quotes and payments with ${name}.` : 'Your bookings, orders, quotes and payments.'
     case 'receipt': return name ? `Your receipt from ${name}.` : 'Your receipt.'
+    case 'sign': return name ? `An agreement from ${name} for you to read and sign.` : 'An agreement for you to read and sign.'
     case 'poll': return `Have your say in this poll${of}.`
     case 'survey': return `Share your thoughts in this survey${of}.`
     case 'form':
