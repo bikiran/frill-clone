@@ -45,6 +45,7 @@ const KINDS: Record<string, Kind> = {
   cart: { label: 'Abandoned cart', color: '#d97706', icon: 'cart', cat: 'orders' },
   booking: { label: 'Booking', color: '#0d9488', icon: 'calendar', cat: 'bookings' },
   calendar: { label: 'Calendar reminder', color: '#0284c7', icon: 'calendar', cat: 'bookings' },
+  agreement: { label: 'Agreement', color: '#0d9488', icon: 'form', cat: 'bookings' },
   ticket: { label: 'Support ticket', color: '#f2551d', icon: 'ticket', cat: 'support' },
   form: { label: 'New form response', color: '#0d9488', icon: 'form', cat: 'support' },
   integration: { label: 'Integration needs attention', color: '#dc2626', icon: 'plug', cat: 'system' },

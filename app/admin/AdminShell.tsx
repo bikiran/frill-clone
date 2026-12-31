@@ -92,6 +92,7 @@ const icons: Record<string, React.JSX.Element> = {
   upgrade: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="17 11 12 6 7 11"/><line x1="12" y1="18" x2="12" y2="6"/></svg>,
   command: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/></svg>,
   jobs: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 12.5h18"/></svg>,
+  agreement: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M19 11V8l-5-5H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4"/><path d="M14 3v5h5"/><path d="M9 12h5M9 16h2"/><path d="M14.5 20.5l.6-2.6 4.6-4.6a1.4 1.4 0 0 1 2 2l-4.6 4.6z"/></svg>,
   plate: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="13" r="7"/><circle cx="12" cy="13" r="3.2"/><path d="M3 3v5a2 2 0 0 0 2 2M5 3v18M21 3c-1.5 1-2 3-2 5s.6 2 2 2v11"/></svg>,
   quote: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>,
   orders: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>,
@@ -125,6 +126,8 @@ const SECTIONS: NavSection[] = [
   { key: 'contacts', label: 'Contacts', glyph: 'contacts', groups: [{ items: [
     { label: 'Contacts', href: '/admin/contacts', icon: 'users', match: ['/admin/customers/profile'] },
     { label: 'Customer Segments', href: '/admin/customers/segments', icon: 'segments' },
+    // Contracts, waivers and anything else someone needs to sign.
+    { label: 'Agreements', href: '/admin/agreements', icon: 'agreement' },
   ] }] },
   // Jobs & quotes, for trades and services (lib/modules: on by default for
   // Trades & Home Services and Logistics, switchable in Settings).
@@ -259,6 +262,7 @@ const SEARCH_EXTRAS: SearchItem[] = [
   { label: 'Order automation', href: '/admin/crm-settings/order-automation', section: 'Business Settings', keywords: 'woocommerce order status messages' },
   { label: 'SMS campaign settings', href: '/admin/crm-settings/campaigns', section: 'Business Settings', keywords: 'bulk sms sender' },
   { label: 'Policies', href: '/admin/crm-settings/policies', section: 'Business Settings', keywords: 'waivers consent agreements legal' },
+  { label: 'New agreement', href: '/admin/agreements?new=1', section: 'Contacts', keywords: 'contract waiver employment sign signature document form' },
   { label: 'Imports', href: '/admin/crm-settings/imports', section: 'Business Settings', keywords: 'import csv contacts conversations' },
   { label: 'CSV processor', href: '/admin/crm-settings/csv-processor', section: 'Business Settings', keywords: 'clean csv preview' },
   { label: 'AI settings', href: '/admin/crm-settings/ai', section: 'AI', keywords: 'assistant colvy ai reply auto reply' },

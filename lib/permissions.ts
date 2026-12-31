@@ -125,6 +125,8 @@ export const PERMISSION_SUITES: SuiteDef[] = [
     features: [
       { key: 'inbox', label: 'Inbox', paths: ['/admin/inbox'] },
       { key: 'contacts', label: 'Contacts', paths: ['/admin/contacts', '/admin/customers/profile'] },
+      // Contracts and waivers to sign (V449). Off for restricted members until switched on.
+      { key: 'agreements', label: 'Agreements', paths: ['/admin/agreements'], restrictedDefault: false },
       { key: 'tasks', label: 'Tasks', paths: ['/admin/tasks'] },
       { key: 'notes', label: 'Notes', paths: ['/admin/notes'] },
       { key: 'gallery', label: 'Gallery', paths: ['/admin/gallery'] },
