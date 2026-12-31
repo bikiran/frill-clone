@@ -6,6 +6,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { peekCompanyUser } from '@/lib/client-cache'
 import { statusMeta, displayStatus, channelMeta, orderAge, fmtMoney, isClickCollect, variationFromMeta } from '@/lib/orders'
+import { prextyStageOf, workLabel } from '@/lib/order-work'
 import { ChannelIcon, CopyBtn, copyToClipboard, TagMenu, CreateLabelModal, TagChip, hashColor, PrintModal } from '../page'
 import OrderItemsPanel from '@/components/OrderItemsPanel'
 import SendReceipt from '@/components/orders/SendReceipt'
@@ -206,7 +207,8 @@ export default function OrderDetailPage() {
   if (loading) return <div style={{ padding: 24, color: 'var(--slate)' }}>Loading order…</div>
   if (notFound || !order) return <div style={{ padding: 24 }}><a href="/admin/orders" style={{ color: ACCENT, fontWeight: 700, textDecoration: 'none' }}>← Orders</a><p style={{ marginTop: 16, color: 'var(--slate)' }}>Order not found.</p></div>
 
-  const sm = statusMeta(displayStatus(order))
+  // An order from Prexty says where it is in Prexty's words, as on the Orders page.
+  const sm = prextyStageOf(order) ? { ...statusMeta(displayStatus(order)), label: workLabel(order) } : statusMeta(displayStatus(order))
   const age = orderAge(order.order_date)
   const addr = order.shipping_address || {}
   const contactHref = order.contact_id ? `/admin/customers/profile?id=${order.contact_id}` : null

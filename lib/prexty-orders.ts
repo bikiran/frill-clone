@@ -24,12 +24,19 @@
 // history and as a note in the customer's conversation. The customer isn't
 // messaged for a part refund, as for WooCommerce and Shopify (Prexty can email
 // them itself); a full refund is the "refunded" status and its message.
+//
+// `board` is the order's row on Prexty's own Online Orders page (where it goes
+// out from, what to pack, the next step), kept for Colvy's (lib/order-work).
+// `quiet`: only that row changed (or Prexty is sending its orders again): the
+// board is brought up to date and no customer hears anything.
 
 import { recoverAbandonedCarts } from '@/lib/abandoned-carts'
 import { runOrderAutomation, type NormalOrder, type OrderStatusWord } from '@/lib/order-automation'
 import { insertResilient, updateResilient, loadLocations, matchOutletId, orderEvent, phoneNorm } from '@/lib/orders-sync'
 import { prextyLineExtras } from '@/lib/prexty-lines'
 import { statusMeta } from '@/lib/orders'
+import { cleanBoard, boardToKeep, statusForStage, type WorkBoard } from '@/lib/order-work'
+import { outletRouting, locationForOutlet } from '@/lib/prexty-outlets'
 import { emitIntegrationEvent } from '@/lib/integration-events'
 
 const WORDS: OrderStatusWord[] = ['pending', 'processing', 'on-hold', 'completed', 'cancelled', 'refunded', 'failed']
@@ -112,6 +119,27 @@ export function refundNote(n: Pick<NormalOrder, 'number' | 'total'>, r: PrextyRe
   return `↩️ ${what}: ${money2(r.amount)} refunded ${opts.inStore ? 'at the register' : 'in Prexty'}${items ? ` (${items})` : ''}. ${money2(refundedSoFar)} of ${money2(n.total)} refunded so far.`
 }
 
+/** Prexty's row for the order, each outlet matched to its Colvy location, and the location it goes out from. */
+async function readBoard(db: any, companyId: string, body: any): Promise<{ board: WorkBoard | null; home: string | null; was: (name: any) => string | null }> {
+  const board = cleanBoard(body?.board)
+  const none = { board, home: null, was: () => null }
+  if (!board?.outlets.length) return none
+  try {
+    const { locations, map } = await outletRouting(db, companyId)
+    for (const o of board.outlets) o.loc = locationForOutlet(o.name, locations, map)
+    const main = board.outlets.find(o => !o.bring) || board.outlets[0]
+    return { board, home: main.loc, was: name => locationForOutlet(name, locations, map) }
+  } catch { return none }
+}
+
+/** Did the team put it on hold in Colvy (its history says so), rather than it having waited for its payment? */
+async function heldByTeam(db: any, orderId: string): Promise<boolean> {
+  try {
+    const { data } = await db.from('order_events').select('detail').eq('order_id', orderId).limit(500)
+    return (data || []).some((e: any) => /\bon hold\b/i.test(String(e?.detail || '')))
+  } catch { return true }
+}
+
 /** Insert or refresh the order on the Orders board. Returns the orders.id. */
 export async function upsertPrextyOrder(db: any, companyId: string, n: NormalOrder, body: any): Promise<string | null> {
   const items: any[] = (Array.isArray(body?.items) ? body.items : []).slice(0, 200)
@@ -154,7 +182,11 @@ export async function upsertPrextyOrder(db: any, companyId: string, n: NormalOrd
     order_date: n.createdAt,
     updated_at: new Date().toISOString(),
   }
-  const meta = {
+  const { board, home, was } = await readBoard(db, companyId, body)
+  const stage = str(body?.prexty?.stage, 40) || null
+  const st = boardStatus(n, body)
+  const over = ['shipped', 'cancelled', 'refunded'].includes(st) && stage !== 'dispatched'
+  const meta: { prexty: Record<string, any> } = {
     prexty: {
       order_url: httpUrl(body?.order_url), admin_url: httpUrl(body?.admin_url),
       refunded: num(body?.refunded_total) || 0, ready: !!body?.prexty?.ready,
@@ -163,17 +195,26 @@ export async function upsertPrextyOrder(db: any, companyId: string, n: NormalOrd
       refunds: refundsOf(body).map(r => ({ key: r.key, at: r.at, amount: r.amount, exchange: r.exchange })),
       // Prexty's stage and the ones it can move to next ("Mark completed" shows
       // when "completed" is one); null from a Prexty that doesn't send them.
-      stage: str(body?.prexty?.stage, 40) || null,
+      stage,
       next_stages: Array.isArray(body?.prexty?.next_stages) ? body.prexty.next_stages.map((s: any) => str(s, 40)).filter(Boolean).slice(0, 8) : null,
+      // The row of Prexty's own orders page, and the outlet Colvy gave the order from it.
+      board: boardToKeep(board, over),
+      auto_outlet: home,
+      packed_by: null,
     },
   }
 
-  const { data: prev } = await db.from('orders').select('id, status, shipped_at, metadata, tracking_number')
+  const { data: prev } = await db.from('orders').select('id, status, shipped_at, metadata, tracking_number, store_location_id')
     .eq('company_id', companyId).eq('sales_channel', 'prexty').eq('external_order_id', n.externalId).maybeSingle()
-  const st = boardStatus(n, body)
   let orderId: string
   if (prev?.id) {
+    const before = prev.metadata?.prexty || {}
+    // Started from Colvy: Prexty can't name who is packing it, so Colvy's own note of it stays.
+    if (stage === 'processing' && !board?.packer) meta.prexty.packed_by = before.packed_by || null
     const patch: any = { ...src, metadata: { ...(prev.metadata || {}), ...meta } }
+    // The outlet follows Prexty (another store can take an order on there), until the team picks one here.
+    const auto = before.auto_outlet || (before.collection_outlet ? was(before.collection_outlet) : null)
+    if (home && prev.store_location_id !== home && (!prev.store_location_id || prev.store_location_id === auto)) patch.store_location_id = home
     const tracking = str(body?.tracking, 255)
     if (tracking && !prev.tracking_number) patch.tracking_number = tracking
     // Prexty's ends win; before that the team moves it on in Colvy.
@@ -181,10 +222,15 @@ export async function upsertPrextyOrder(db: any, companyId: string, n: NormalOrd
     else if (st === 'shipped' && !['shipped', 'delivered', 'cancelled', 'refunded'].includes(prev.status)) {
       patch.status = 'shipped'; patch.fulfilment_status = 'fulfilled'; patch.flagged = false
       if (!prev.shipped_at) patch.shipped_at = new Date().toISOString()
+    } else {
+      // Paid at last: no longer on hold, unless it's the team that holds it.
+      const now = prev.status === 'on_hold' && st !== 'on_hold' && stage && stage !== 'pending_payment' && !(await heldByTeam(db, prev.id)) ? st : prev.status
+      const next = statusForStage(stage, now) || now
+      if (next !== prev.status) patch.status = next
     }
     await updateResilient(db, 'orders', patch, prev.id)
     orderId = prev.id
-    if (patch.status && patch.status !== prev.status) {
+    if (patch.status && ['shipped', 'cancelled', 'refunded'].includes(patch.status) && patch.status !== prev.status) {
       const label = statusMeta(patch.status).label
       emitIntegrationEvent(companyId, 'order.status_changed', {
         ...orderEvent(src, orderId, `Order #${src.order_number} is now ${label}`, { 'Old status': statusMeta(prev.status).label, 'New status': label }),
@@ -192,10 +238,10 @@ export async function upsertPrextyOrder(db: any, companyId: string, n: NormalOrd
       }, { db })
     }
   } else {
-    let outletId: string | null = null
-    if (st === 'click_and_collect') outletId = matchOutletId(await loadLocations(db, companyId), body?.collection_outlet || n.shippingMethod)
+    let outletId: string | null = home
+    if (!outletId && st === 'click_and_collect') outletId = matchOutletId(await loadLocations(db, companyId), body?.collection_outlet || n.shippingMethod)
     const ins = await insertResilient(db, 'orders', [{
-      ...src, status: st,
+      ...src, status: statusForStage(stage, st) || st,
       ...(outletId ? { store_location_id: outletId } : {}),
       fulfilment_status: st === 'shipped' ? 'fulfilled' : 'unfulfilled',
       flagged: false,
@@ -206,7 +252,8 @@ export async function upsertPrextyOrder(db: any, companyId: string, n: NormalOrd
     if (!ins[0]?.id) return null
     orderId = ins[0].id
     try { await insertResilient(db, 'order_events', [{ order_id: orderId, company_id: companyId, type: 'created', detail: 'Order from the Prexty online store', actor_name: 'Prexty' }]) } catch {}
-    emitIntegrationEvent(companyId, 'order.created', {
+    // Sent again later, or first heard of long after: not news for the team's other tools.
+    if (!body?.quiet || Date.now() - (Date.parse(n.createdAt || '') || 0) < 24 * 60 * 60 * 1000) emitIntegrationEvent(companyId, 'order.created', {
       ...orderEvent(src, orderId, `New order #${src.order_number}${src.total ? ` · $${Number(src.total).toFixed(2)}` : ''} · ${src.customer_name}`, { Status: statusMeta(st).label },
         items.map(it => ({ name: it?.name, sku: it?.sku, quantity: it?.qty, total: it?.total }))),
       dedupeKey: `order.created:${orderId}`,
@@ -232,7 +279,7 @@ export async function upsertPrextyOrder(db: any, companyId: string, n: NormalOrd
   return orderId
 }
 
-/** event "online_order": the board, carts, and the order automation. */
+/** event "online_order": the board, carts, and the order automation (the board alone when `quiet`). */
 export async function prextyOnlineOrder(db: any, companyId: string, body: any) {
   const n = toNormalOrder(body)
   if (!n) return { ok: true, handled: false, reason: 'Not an order Colvy can read (no id or status)' }
@@ -252,8 +299,10 @@ export async function prextyOnlineOrder(db: any, companyId: string, body: any) {
   let orderId: string | null = null
   try { orderId = await upsertPrextyOrder(db, companyId, n, body) } catch (e: any) { console.error('[prexty order] board', e?.message || e) }
 
+  const quiet = body?.quiet === true || body?.quiet === 1
+
   // They bought: their abandoned carts are done.
-  if (!['cancelled', 'failed', 'refunded'].includes(n.status)) {
+  if (!quiet && !['cancelled', 'failed', 'refunded'].includes(n.status)) {
     try {
       await recoverAbandonedCarts(db, companyId, {
         id: n.externalId, number: n.number, total: n.total.toFixed(2),
@@ -264,7 +313,7 @@ export async function prextyOnlineOrder(db: any, companyId: string, body: any) {
     } catch (e: any) { console.error('[prexty order] cart recovery', e?.message || e) }
   }
 
-  await runOrderAutomation(db, companyId, n, {
+  if (!quiet) await runOrderAutomation(db, companyId, n, {
     priorConversationId: async (d, cid, o) => {
       const { data } = await d.from('orders').select('conversation_id').eq('company_id', cid).eq('sales_channel', 'prexty').eq('external_order_id', o.externalId).maybeSingle()
       return data?.conversation_id || null
@@ -280,7 +329,7 @@ export async function prextyOnlineOrder(db: any, companyId: string, body: any) {
   if (orderId && knownRefunds) {
     try { await noteNewRefunds(db, companyId, n, body, orderId, knownRefunds) } catch (e: any) { console.error('[prexty order] refunds', e?.message || e) }
   }
-  return { ok: true, handled: true, order: orderId, status: n.status }
+  return { ok: true, handled: true, order: orderId, status: n.status, ...(quiet ? { quiet: true } : {}) }
 }
 
 // A refund Colvy first hears of long after it was made (an order it had never

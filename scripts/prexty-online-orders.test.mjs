@@ -330,5 +330,63 @@ console.log('What each line is: options, unit, a reduction, a bundle')
   ok(tables.messages.length === before.msgs && emails.length + sends.length === before.out, 'and no message, text or email a second time', { before, after: { msgs: tables.messages.length, out: emails.length + sends.length } })
 }
 
+console.log('Its row on Prexty’s own orders page')
+{
+  const item = (over = {}) => ({ name: 'Test Plant', note: null, qty: 2, image: 'https://shop.petsupplytest.example/img/tp1.jpg', held: false, gift: false, tag: null, back: false, ...over })
+  const row = (over = {}) => ({
+    label: 'To pack', packer: null, held: false, gift: null, part: null, pay: 'Card (Stripe)', due: 0,
+    next: { label: 'Start packing', ask: null, stage: 'processing', url: null }, till: null, exchange: null,
+    outlets: [{ name: 'Roxy Somerton', colour: 1, bring: false, verb: 'Send from', items: [item()] }], ...over,
+  })
+  const prexty = (stage, next_stages = []) => ({ payment_state: 2, fulfilment_status: 2, stage, next_stages })
+  const open = ['processing', 'ready_for_delivery', 'dispatched', 'completed']
+  const quietly = async body => { const b = { msgs: tables.messages.length, out: emails.length + sends.length, bells: tables.notifications.length }; const r = await post({ ...body, quiet: true }); return { r, same: tables.messages.length === b.msgs && emails.length + sends.length === b.out && tables.notifications.length === b.bells } }
+
+  fresh()
+  tables.company_locations = [{ id: 'loc-somerton', company_id: CO, label: 'Roxy Somerton', suburb: 'Somerton' }, { id: 'loc-oakleigh', company_id: CO, label: 'Roxy Oakleigh', suburb: 'Oakleigh' }]
+  await post(order({ prexty: prexty('awaiting_fulfilment', open), board: row() }))
+  const o = () => board()[0]
+  ok(o().metadata.prexty.board?.next?.stage === 'processing' && o().metadata.prexty.board.outlets[0].loc === 'loc-somerton' && o().metadata.prexty.board.outlets[0].items[0].image, 'kept with the order, its outlet matched to Colvy’s', o().metadata.prexty.board)
+  ok(o().store_location_id === 'loc-somerton', 'a delivery is at the outlet that sends it', o().store_location_id)
+
+  const moved = await quietly(order({ prexty: prexty('awaiting_fulfilment', open), board: row({ outlets: [{ name: 'Roxy Oakleigh', colour: 2, bring: false, verb: 'Send from', items: [item()] }] }) }))
+  ok(moved.r.quiet && o().store_location_id === 'loc-oakleigh', 'another store takes it on in Prexty: Colvy follows', o().store_location_id)
+  ok(moved.same, 'without a message, text, email or alert')
+
+  await quietly(order({ prexty: prexty('processing', open.slice(1)), board: row({ label: 'Being packed', packer: 'Sam', next: { label: 'Mark packed', ask: null, stage: 'ready_for_delivery', url: null } }) }))
+  ok(o().status === 'awaiting_shipment' && o().metadata.prexty.board.packer === 'Sam', 'being packed, and by whom', o().metadata.prexty.board.packer)
+
+  o().store_location_id = 'loc-by-hand'
+  await quietly(order({ prexty: prexty('ready_for_delivery', open.slice(2)), board: row({ label: 'Ready to send' }) }))
+  ok(o().status === 'packed', 'ready in Prexty: Packed in Colvy', o().status)
+  ok(o().store_location_id === 'loc-by-hand', 'an outlet the team picked in Colvy stays', o().store_location_id)
+
+  later()
+  await post(order({ status: 'completed', prexty: prexty('dispatched', ['completed']), board: row({ label: 'On the way' }) }))
+  ok(o().status === 'shipped' && o().metadata.prexty.board.outlets[0].items.length === 1, 'on the way: what’s in it still shown', o().metadata.prexty.board)
+  ok(autoTexts('completed').length === 1, 'and the customer told, as before')
+  await quietly(order({ status: 'completed', prexty: prexty('completed'), board: row({ label: 'Delivered', next: null }) }))
+  ok(o().metadata.prexty.board.label === 'Delivered' && o().metadata.prexty.board.outlets[0].items.length === 0, 'finished: the row stays light', o().metadata.prexty.board.outlets)
+
+  // Every order sent again after the update (prexty:colvy-resend-orders): one Colvy never had is added, silently.
+  const old = await quietly(order({ id: '7', number: 'WEB-00007', created_at: new Date(Date.now() - 20 * 864e5).toISOString(), status: 'completed', prexty: prexty('completed'), board: row({ label: 'Delivered', next: null }) }))
+  ok(old.same && board().length === 2 && board()[1].status === 'shipped', 'an old order sent again: added, and no one hears of it', { same: old.same, n: board().length })
+}
+
+console.log('Waiting for payment, then paid')
+{
+  fresh()
+  const wait = { status: 'on-hold', paid_at: null, prexty: { payment_state: 1, stage: 'pending_payment', next_stages: [] } }
+  await post(order(wait))
+  ok(board()[0].status === 'on_hold', 'a bank transfer not in yet: on hold', board()[0].status)
+  later()
+  await post(order({ prexty: { payment_state: 2, stage: 'awaiting_fulfilment', next_stages: ['processing'] } }))
+  ok(board()[0].status === 'awaiting_shipment', 'paid: to pack', board()[0].status)
+  board()[0].status = 'on_hold'
+  tables.order_events.push({ id: 'ev-hold', order_id: board()[0].id, company_id: CO, type: 'status_changed', detail: 'Status set to On Hold' })
+  await post(order({ prexty: { payment_state: 2, stage: 'processing', next_stages: ['dispatched'] } }))
+  ok(board()[0].status === 'on_hold', 'held by the team: stays on hold', board()[0].status)
+}
+
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nAll checks passed')
 process.exit(failures ? 1 : 0)
