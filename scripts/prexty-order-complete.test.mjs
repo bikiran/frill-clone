@@ -308,5 +308,30 @@ console.log('Which orders it applies to')
   ok(off.http === 404 && /isn’t connected/.test(off.error), 'Prexty disconnected', off)
 }
 
+console.log('Moving it on from the Orders page')
+{
+  fresh()
+  await post(order())
+  const row = { label: 'Being packed', packer: null, held: false, gift: null, part: null, pay: 'Pay in store', due: 59.9,
+    next: { label: 'Ready to collect', ask: 'Is WEB-00041 ready to collect?', stage: 'ready_for_collection', url: null }, till: 'https://prexty.example/pos?sale_id=9', exchange: null,
+    outlets: [{ name: 'Somerton', colour: 1, bring: false, verb: 'Collect at', items: [{ name: 'Test Plant', note: null, qty: 2, image: null }] }] }
+  prextyAnswer = body => ({ status: 200, json: { success: true, order: { id: '41', number: 'WEB-00041', stage: body.stage, label: 'Being packed', fulfilment: 'collection', paid: false, next_stages: ['ready_for_collection'], board: row } } })
+  const r = await markCompleted({ orderId: 'prexty-41', status: 'processing', stage: 'processing', actorName: 'Jo Tester' })
+  ok(r.http === 200 && prextyCalls[0]?.body?.stage === 'processing' && r.stage === 'processing', 'started packing, in Prexty', { r, prextyCalls })
+  ok(r.prexty?.board?.next?.stage === 'ready_for_collection' && r.prexty.packed_by === 'Jo' && r.prexty.board.outlets[0].loc === 'loc-somerton', 'the page gets its new row back', r.prexty)
+  const kept = board()[0].metadata.prexty
+  ok(kept.board?.label === 'Being packed' && kept.packed_by === 'Jo' && kept.admin_url, 'and it’s saved, with what was there', kept)
+  // Prexty's own update follows; it can't say who started it.
+  await post({ ...order({ prexty: { payment_state: 1, stage: 'processing', next_stages: ['ready_for_collection'] } }), board: row, quiet: true })
+  ok(board()[0].metadata.prexty.packed_by === 'Jo', 'who is packing it stays', board()[0].metadata.prexty.packed_by)
+  await post({ ...order({ prexty: { payment_state: 1, stage: 'processing', next_stages: ['ready_for_collection'] } }), board: { ...row, packer: 'Sam' }, quiet: true })
+  ok(board()[0].metadata.prexty.packed_by === null && board()[0].metadata.prexty.board.packer === 'Sam', 'until someone in Prexty takes over', board()[0].metadata.prexty)
+
+  // The tracking number typed when it's sent goes to Prexty with it.
+  await markCompleted({ orderId: 'prexty-41', status: 'processing', stage: 'dispatched', trackingNote: 'TEST123456', notifyCustomer: false })
+  const sent = prextyCalls.at(-1)?.body
+  ok(sent?.stage === 'dispatched' && sent.tracking_note === 'TEST123456' && sent.notify === 0, 'sent: the tracking number, and no notice when unticked', sent)
+}
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed')
 process.exit(failures ? 1 : 0)

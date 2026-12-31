@@ -22,8 +22,16 @@ export const STATUS_META: Record<string, { label: string; bg: string; fg: string
 // a failed payment) isn't ready to ship. It keeps its stored status, so it moves
 // on by itself the moment payment lands, but everywhere it's shown and counted
 // as Awaiting Payment instead of Awaiting Shipment.
-export const isAwaitingPayment = (o: any) =>
-  ['awaiting_shipment', 'click_and_collect', 'packed'].includes(String(o?.status || '')) && ['pending', 'failed'].includes(String(o?.payment_status || ''))
+//
+// A Prexty online order says so itself: one to pay in store or on account is
+// packed (and collected) before it's paid, so only its "waiting for payment"
+// stage counts (a bank transfer, a card payment not through yet).
+export const isAwaitingPayment = (o: any) => {
+  const status = String(o?.status || '')
+  const stage = o?.sales_channel === 'prexty' ? o?.metadata?.prexty?.stage : null
+  if (stage) return stage === 'pending_payment' && ['awaiting_shipment', 'click_and_collect', 'packed', 'on_hold'].includes(status)
+  return ['awaiting_shipment', 'click_and_collect', 'packed'].includes(status) && ['pending', 'failed'].includes(String(o?.payment_status || ''))
+}
 export const displayStatus = (o: any): string => isAwaitingPayment(o) ? 'awaiting_payment' : String(o?.status || '')
 
 export const statusMeta = (s?: string | null) => STATUS_META[String(s || '')] || { label: s || 'Unknown', bg: '#f3f4f6', fg: '#6b7280' }

@@ -32,7 +32,7 @@ function admin() {
 // WooCommerce's own customer email is held by the Colvy WordPress plugin.
 export async function POST(req: NextRequest) {
   try {
-    const { companyId, integrationId, orderId, status, conversationId, channel, orderRowId, reason, notifyCustomer, stage, trackingNote } = await req.json()
+    const { companyId, integrationId, orderId, status, conversationId, channel, orderRowId, reason, notifyCustomer, stage, trackingNote, actorName } = await req.json()
     if (!companyId || !orderId || !status) return NextResponse.json({ error: 'Missing companyId, orderId or status' }, { status: 400 })
     const notify = wantsNotify(notifyCustomer)
     const quiet = quietStatuses(status)
@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Prexty orders can be marked completed from Colvy. Cancel or refund them in Prexty.' }, { status: 400 })
       }
       try {
-        const r = await prextyMoveOrder(db, companyId, prexty, to, { notify, trackingNote: trackingNote || null })
+        const r = await prextyMoveOrder(db, companyId, prexty, to, { notify, trackingNote: trackingNote || null, by: typeof actorName === 'string' ? actorName : null })
         if (conversationId) {
           const content = `🛒 Order #${r.number || prexty.row?.order_number || prexty.externalId} ${to === 'completed' ? 'completed' : `moved to ${r.label || to}`} in Prexty.${notify ? '' : ` ${QUIET_NOTE}`}`
           try {
@@ -101,7 +101,7 @@ export async function POST(req: NextRequest) {
             if (!dup || dup.length === 0) await db.from('messages').insert({ conversation_id: conversationId, company_id: companyId, sender_type: 'system', content, is_read: true })
           } catch {}
         }
-        return NextResponse.json({ ok: true, status: r.stage === 'completed' || r.stage === 'dispatched' ? 'completed' : 'processing', stage: r.stage, label: r.label, nextStages: r.next_stages, channel: 'prexty', notified: notify })
+        return NextResponse.json({ ok: true, status: r.stage === 'completed' || r.stage === 'dispatched' ? 'completed' : 'processing', stage: r.stage, label: r.label, nextStages: r.next_stages, prexty: r.meta, channel: 'prexty', notified: notify })
       } catch (e: any) {
         return NextResponse.json({ error: e.message }, { status: e instanceof PrextyActionError ? e.status : 502 })
       }

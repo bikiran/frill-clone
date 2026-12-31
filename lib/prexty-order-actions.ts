@@ -12,6 +12,8 @@ import { prextyIntegration, type PrextyIntegration } from '@/lib/prexty-catalogu
 import { orderClaimId } from '@/lib/order-automation'
 import { holdCustomerNotice, releaseCustomerNotice, quietStatuses } from '@/lib/order-notify'
 import { updateResilient } from '@/lib/orders-sync'
+import { outletRouting, locationForOutlet } from '@/lib/prexty-outlets'
+import { cleanBoard, boardToKeep, type WorkBoard } from '@/lib/order-work'
 
 export const PREXTY_STAGES = ['processing', 'ready_for_collection', 'ready_for_delivery', 'dispatched', 'completed'] as const
 export type PrextyStage = typeof PREXTY_STAGES[number]
@@ -24,6 +26,8 @@ export class PrextyActionError extends Error {
 export type PrextyOrderState = {
   id: string; number: string; stage: string | null; label: string
   fulfilment: 'delivery' | 'collection'; paid: boolean; next_stages: string[]
+  /** The order's row on Prexty's orders page as it is now (a Prexty from before it sends none). */
+  board?: WorkBoard | null
 }
 
 export type PrextyOrderRef = { externalId: string; row: any | null }
@@ -79,7 +83,7 @@ export async function prextyChangeStage(integ: PrextyIntegration, externalId: st
 
 /** The whole "Mark completed" (or another stage) for a Prexty order: the quiet hold, then Prexty. */
 export async function prextyMoveOrder(db: any, companyId: string, ref: PrextyOrderRef, stage: PrextyStage,
-  opts: { notify: boolean; trackingNote?: string | null; fetcher?: typeof fetch }): Promise<PrextyOrderState> {
+  opts: { notify: boolean; trackingNote?: string | null; by?: string | null; fetcher?: typeof fetch }): Promise<PrextyOrderState & { meta: Record<string, any> }> {
   const integ = await prextyIntegration(db, companyId)
   if (!integ) throw new PrextyActionError('Prexty isn’t connected. Connect it under Integrations → Prexty.', 404)
 
@@ -103,13 +107,29 @@ export async function prextyMoveOrder(db: any, companyId: string, ref: PrextyOrd
   // history line and integration event), and Prexty's webhook that follows
   // sets it for the contact panel (lib/prexty-orders), once.
   const row = ref.row
+  const meta: Record<string, any> = {
+    stage: state.stage, next_stages: state.next_stages,
+    // Who started packing it: Prexty can't tell when the change comes from here.
+    packed_by: state.stage === 'processing' ? String(opts.by || '').trim().split(/\s+/)[0].slice(0, 40) || null : null,
+  }
+  const board = cleanBoard(state.board)
+  if (board) {
+    try {
+      const { locations, map } = await outletRouting(db, companyId)
+      for (const o of board.outlets) o.loc = locationForOutlet(o.name, locations, map)
+    } catch {}
+  }
   if (row?.id) {
     try {
+      // As it is now: Prexty's webhook may have written the row while the call ran.
+      const { data: fresh } = await db.from('orders').select('metadata').eq('id', row.id).maybeSingle()
+      const kept = fresh?.metadata || row.metadata || {}
+      meta.board = board ? boardToKeep(board, state.stage === 'completed') : kept.prexty?.board ? { ...kept.prexty.board, label: state.label || kept.prexty.board.label, next: null } : null
       await updateResilient(db, 'orders', {
-        metadata: { ...(row.metadata || {}), prexty: { ...(row.metadata?.prexty || {}), stage: state.stage, next_stages: state.next_stages } },
+        metadata: { ...kept, prexty: { ...(kept.prexty || {}), ...meta } },
         updated_at: new Date().toISOString(),
       }, row.id)
     } catch (e: any) { console.error('[prexty order] board after stage', e?.message || e) }
-  }
-  return state
+  } else meta.board = board
+  return { ...state, meta }
 }

@@ -12,7 +12,7 @@ import { readLocal, writeLocal } from '@/lib/local-cache'
 import { track } from '@/lib/analytics'
 import {
   STATUS_TABS, statusMeta, displayStatus, isAwaitingPayment, channelMeta, orderAge, fmtMoney,
-  CARRIERS, CARRIER_LABEL, CARRIER_SERVICES, isClickCollect, variationFromMeta,
+  CARRIERS, CARRIER_LABEL, CARRIER_SERVICES, isClickCollect, variationFromMeta, variationLabel,
 } from '@/lib/orders'
 import OrderPrintDoc from '@/components/OrderPrintDoc'
 import OrderItemsPanel from '@/components/OrderItemsPanel'
@@ -39,6 +39,12 @@ import { sanitizeHtml } from '@/lib/safe-html'
 import { publishAiContext } from '@/lib/ai-context'
 import PrextyMark from '@/components/PrextyMark'
 import { prextyImages } from '@/lib/prexty-images-client'
+import {
+  workTab, workLabel, workTone, endingOf, oldestFirstUsually, outletIds, outletColours, handOutlet, prextyBoard, prextyStageOf,
+  nextStep, stageAsk, bulkStage, statusForStage,
+  type Ending, type LiveStores, type WorkItem, type WorkStep, type WorkView,
+} from '@/lib/order-work'
+import { WorkHead, WorkSort, WorkRow, WorkStrip, WorkEmpty, WORK_CSS, outletsFor } from '@/components/orders/OrderWork'
 
 type Order = any
 
@@ -178,7 +184,16 @@ const ORDER_CACHE_FIELDS = [
   'shipping_method', 'shipping_total', 'total', 'currency', 'status', 'payment_status', 'fulfilment_status',
   'assignee_id', 'assignee_name', 'tags', 'flagged', 'store_location_id', 'sales_channel', 'contact_id', 'conversation_id',
   'external_order_id', 'carrier', 'tracking_number', 'shipping_address',
+  'pos_source', 'pos_sale_id', 'pos_copy_of', 'customer_note', 'metadata',
 ] as const
+// A Prexty order's row (lib/order-work): all of it while there's work to do, the outlet and stage after that.
+function cachedMeta(m: any): any {
+  const p = m?.prexty
+  if (!p) return null
+  const { stage, next_stages, auto_outlet, packed_by, order_url, admin_url, collection_outlet, board } = p
+  if (stage !== 'completed' && stage !== 'cancelled') return { prexty: { stage, next_stages, auto_outlet, packed_by, order_url, admin_url, collection_outlet, board } }
+  return { prexty: { stage, auto_outlet, board: board ? { ...board, till: null, exchange: null, outlets: (board.outlets || []).map((x: any) => ({ ...x, items: [] })) } : null } }
+}
 const ADDR_FIELDS = ['address_1', 'address_2', 'city', 'state', 'postcode', 'country'] as const
 type OrdersCache = { v: 1; cols: string[]; rows: any[][] }
 function encodeOrdersCache(rows: any[]): OrdersCache {
@@ -186,6 +201,7 @@ function encodeOrdersCache(rows: any[]): OrdersCache {
     v: 1, cols: [...ORDER_CACHE_FIELDS],
     rows: rows.map(o => ORDER_CACHE_FIELDS.map(k => {
       const v = o[k]
+      if (k === 'metadata') return cachedMeta(v)
       if (k !== 'shipping_address') return v ?? null
       if (!v || typeof v !== 'object') return null
       const sa: any = {}
@@ -246,6 +262,17 @@ export default function OrdersPage() {
   const [toast, setToast] = useState('')
 
   const [tab, setTab] = useState('all')
+  // Online orders that come from Prexty: the page is laid out like Prexty's own
+  // (components/orders/OrderWork, lib/order-work). Its tab, outlet and sort are
+  // kept apart from the ones below; the outlet and sort are kept per person.
+  const [fromPrexty, setFromPrexty] = useState(false)
+  const [view, setView] = useState<WorkView>('pack')
+  const [ending, setEnding] = useState<Ending | ''>('')
+  const [wOutlet, setWOutlet] = useState('all')
+  const [wSort, setWSort] = useState<'oldest' | 'newest' | null>(null)
+  const [live, setLive] = useState<LiveStores>({})
+  const [stepBusy, setStepBusy] = useState<string | null>(null)
+  const work = useMemo(() => fromPrexty || orders.some(o => o.sales_channel === 'prexty'), [fromPrexty, orders])
   const [locMenuOpen, setLocMenuOpen] = useState(false)
   const [viewsMenuOpen, setViewsMenuOpen] = useState(false)
   const [displayMenuOpen, setDisplayMenuOpen] = useState(false)
@@ -418,10 +445,16 @@ export default function OrdersPage() {
       })
     }
     const fail = (msg: string) => { if (gen !== loadGenRef.current) return; setToast(`Couldn’t load orders: ${msg}`); setTimeout(() => setToast(''), 6000); setLoading(false) }
+    // Is it a business whose online orders come from Prexty? Asked alongside, so
+    // the page opens in its layout even when the newest orders are all in-store.
+    const prextyQ = (supabase as any).from('orders').select('id').eq('company_id', cid).eq('sales_channel', 'prexty').limit(1)
+      .then((r: any) => { if (gen === loadGenRef.current && r?.data?.length) setFromPrexty(true) }, () => {})
     try {
       // The small first page goes out ALONE so it isn't sharing bandwidth with
       // the bulk pages — it's what paints the board.
       const first = await pageQ(0, FIRST - 1)
+      if (gen !== loadGenRef.current) return
+      await Promise.race([prextyQ, new Promise(done => setTimeout(done, 1200))])
       if (gen !== loadGenRef.current) return
       if (first.error) { fail(first.error.message); return }
       add(first.data || [])
@@ -558,8 +591,9 @@ export default function OrdersPage() {
     writeLocal('orders-meta', userIdRef.current, companyId, {
       accent, locations, team, tagDefs, oos: Array.from(oosOrderIds),
       prefs: { outlet: defaultOutlet, status: defaultStatus, views: savedViews },
+      work: work ? { outlet: wOutlet, sort: wSort, live } : null,
     })
-  }, [metaFresh, companyId, accent, locations, team, tagDefs, oosOrderIds, defaultOutlet, defaultStatus, savedViews])
+  }, [metaFresh, companyId, accent, locations, team, tagDefs, oosOrderIds, defaultOutlet, defaultStatus, savedViews, work, wOutlet, wSort, live])
 
   useEffect(() => {
     (async () => {
@@ -572,6 +606,7 @@ export default function OrdersPage() {
       if (session?.user) setMe({ id: session.user.id, name: session.user.user_metadata?.display_name || session.user.email?.split('@')[0] || 'You' })
       let started: string | null = null
       let cachedPrefs: { outlet: string | null; status: string | null } = { outlet: null, status: null }
+      let cachedWork: { outlet: string; sort: 'oldest' | 'newest' | null } = { outlet: 'all', sort: null }
       const cached = readLocal<OrdersCache>('orders', uid)
       const cachedRows = cached?.companyId ? decodeOrdersCache(cached.data) : null
       if (cached && cachedRows) {
@@ -588,6 +623,11 @@ export default function OrdersPage() {
           if (p.outlet) { cachedPrefs.outlet = p.outlet; setDefaultOutlet(p.outlet); setFStore(p.outlet) }
           if (p.status && STATUS_TABS.some(t => t.key === p.status)) { cachedPrefs.status = p.status; setDefaultStatus(p.status); setTab(p.status) }
           if (Array.isArray(p.views)) setSavedViews(p.views)
+          if (m.work) {
+            setFromPrexty(true); setLive(m.work.live || {})
+            if (m.work.outlet) { cachedWork.outlet = m.work.outlet; setWOutlet(m.work.outlet) }
+            if (m.work.sort) { cachedWork.sort = m.work.sort; setWSort(m.work.sort) }
+          }
         }
         activeCidRef.current = started
         setCompanyId(started); setOrders(cachedRows); setLoading(false)
@@ -604,6 +644,8 @@ export default function OrdersPage() {
           setOrders([]); setOosOrderIds(new Set()); setLoading(true)
           setAccent('var(--coral)'); setLocations([]); setTeam([]); setTagDefs([]); setSavedViews([])
           setDefaultOutlet(null); setFStore('all'); setDefaultStatus(null); setTab('all')
+          cachedWork = { outlet: 'all', sort: null }
+          setFromPrexty(false); setLive({}); setWOutlet('all'); setWSort(null)
         }
         activeCidRef.current = cid
         setCompanyId(cid)
@@ -617,14 +659,19 @@ export default function OrdersPage() {
 
       // The setup lookups are independent, so they run in parallel (they used
       // to be five sequential round trips before outlets/filters/team settled).
-      const [coRes, locRes, prefs, tmRes] = await Promise.all([
+      const [coRes, locRes, prefs, tmRes, wooRes, shopRes] = await Promise.all([
         (supabase as any).from('companies').select('accent_color, owner_id, name').eq('id', cid).maybeSingle().then((r: any) => r, () => null),
         (supabase as any).from('company_locations').select('id, label, suburb, is_primary').eq('company_id', cid).order('is_primary', { ascending: false }).then((r: any) => r, () => null),
         session?.user
           ? authFetch(`/api/user-prefs?userId=${session.user.id}&companyId=${cid}`).then(r => r.json()).catch(() => null)
           : Promise.resolve(null),
         loadStaffRows(supabase, cid).then(data => ({ data }), () => null),
+        (supabase as any).from('woocommerce_integrations').select('id').eq('company_id', cid).eq('is_active', true).limit(1).then((r: any) => r, () => null),
+        (supabase as any).from('shopify_integrations').select('id').eq('company_id', cid).eq('is_active', true).limit(1).then((r: any) => r, () => null),
       ])
+      // Only a clear "none" counts as disconnected: an answer that failed says nothing.
+      const isLive = (r: any) => (r && !r.error && Array.isArray(r.data) ? r.data.length > 0 : undefined)
+      setLive({ woocommerce: isLive(wooRes), shopify: isLive(shopRes) })
       const coRow = coRes?.data
       if (coRow?.accent_color) setAccent(coRow.accent_color)
       const locs = locRes?.data
@@ -649,6 +696,13 @@ export default function OrdersPage() {
           } else if (!ds && cachedPrefs.status) {
             setDefaultStatus(null); setTab(cur => cur === cachedPrefs.status ? 'all' : cur)
           }
+          // Prexty's layout: the outlet and sort last picked there, else the default outlet above.
+          const wo = prefs?.prefs?.orders_outlet?.id
+          const at: string = wo === 'all' || wo === 'none' || (locs || []).some((l: any) => l.id === wo) ? wo : outlet || 'all'
+          if (at !== cachedWork.outlet) setWOutlet(cur => cur === cachedWork.outlet ? at : cur)
+          const ws = prefs?.prefs?.orders_sort?.dir
+          const dir = ws === 'oldest' || ws === 'newest' ? ws : null
+          if (dir !== cachedWork.sort) setWSort(cur => cur === cachedWork.sort ? dir : cur)
           const vs = prefs?.prefs?.order_views?.views
           if (Array.isArray(vs)) setSavedViews(vs)
         } catch {}
@@ -758,19 +812,55 @@ export default function OrdersPage() {
     return m
   }, [orders, itemIndex, searchTouched])
 
+  // ── Prexty's layout: each order's tab and outlets, once per data change ─────
+  const placed = useMemo(() => {
+    const m = new Map<string, { tab: string; outs: string[] }>()
+    if (work) for (const o of orders) m.set(o.id, { tab: workTab(o, live), outs: outletIds(o) })
+    return m
+  }, [work, orders, live])
+  const inView = useCallback((o: any, v: WorkView, end: Ending | '') => v === 'all' ? true : v === 'alerts' ? isAlerted(o)
+    : placed.get(o.id)?.tab === v && (v !== 'done' || !end || endingOf(o) === end), [placed, isAlerted])
+  const atOutlet = useCallback((o: any, at: string) => {
+    if (at === 'all') return true
+    const outs = placed.get(o.id)?.outs || []
+    return at === 'none' ? outs.length === 0 : outs.includes(at)
+  }, [placed])
+  const colours = useMemo(() => work ? outletColours(orders, locations) : {}, [work, orders, locations])
+  const workCounts = useMemo(() => {
+    const tabs: Record<string, number> = {}, outs: Record<string, number> = { none: 0 }
+    if (work) for (const o of orders) {
+      if (atOutlet(o, wOutlet)) {
+        const t = placed.get(o.id)?.tab || 'pack'
+        tabs[t] = (tabs[t] || 0) + 1
+        tabs.all = (tabs.all || 0) + 1
+        if (isAlerted(o)) tabs.alerts = (tabs.alerts || 0) + 1
+      }
+      if (inView(o, view, ending)) {
+        const at = placed.get(o.id)?.outs || []
+        if (!at.length) outs.none++
+        for (const id of at) outs[id] = (outs[id] || 0) + 1
+      }
+    }
+    return { tabs, outs }
+  }, [work, orders, placed, atOutlet, inView, isAlerted, wOutlet, view, ending])
+  const searching = work && !!debouncedSearch.trim()
+  const oldest = wSort ? wSort === 'oldest' : !searching && oldestFirstUsually(view)
+
   // ── Filter + sort ──────────────────────────────────────────────────────────
   const filtered = useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase()
     const now = Date.now()
     const tabDef = STATUS_TABS.find(t => t.key === tab) // once, not per row
     const rows = orders.filter((o: any) => {
-      if (tab === 'alerts') { if (!isAlerted(o)) return false }
+      // Prexty's layout: a search looks through every tab and outlet, as there.
+      if (work) { if (!q && !(inView(o, view, ending) && atOutlet(o, wOutlet))) return false }
+      else if (tab === 'alerts') { if (!isAlerted(o)) return false }
       else if (tab === 'awaiting_payment') { if (!isAwaitingPayment(o)) return false }
       else if (tabDef?.match) { if (!tabDef.match.includes(o.status)) return false }
       // Unpaid orders aren't shippable — they live under Awaiting Payment, not
       // the Awaiting Shipment queue.
-      if (tab === 'awaiting_shipment' && isAwaitingPayment(o)) return false
-      if (!locMatch(o)) return false
+      if (!work && tab === 'awaiting_shipment' && isAwaitingPayment(o)) return false
+      if (!work && !locMatch(o)) return false
       if (fAssignee !== 'all') { if (fAssignee === 'none' ? o.assignee_id : o.assignee_id !== fAssignee) return false }
       if (fTag !== 'all' && !(Array.isArray(o.tags) && o.tags.includes(fTag))) return false
       if (fDate !== 'all' && o.order_date) {
@@ -789,6 +879,7 @@ export default function OrdersPage() {
       return true
     })
     // `rows` is already a fresh array from filter(), so sort it in place.
+    if (work) return rows.sort((a: any, b: any) => { const x = a.order_date || '', y = b.order_date || ''; return x === y ? 0 : (x < y ? -1 : 1) * (oldest ? 1 : -1) })
     rows.sort((a: any, b: any) => {
       let av: any, bv: any
       if (sortCol === 'total') { av = Number(a.total) || 0; bv = Number(b.total) || 0 }
@@ -802,11 +893,42 @@ export default function OrdersPage() {
       return 0
     })
     return rows
-  }, [orders, tab, debouncedSearch, fStore, fAssignee, fTag, fDate, saved, sortCol, sortDir, locMatch, hayIndex, isAlerted])
+  }, [orders, tab, debouncedSearch, fStore, fAssignee, fTag, fDate, saved, sortCol, sortDir, locMatch, hayIndex, isAlerted, work, view, ending, wOutlet, oldest, inView, atOutlet])
 
-  useEffect(() => { setPage(0); setSelected(new Set()) }, [tab, debouncedSearch, fStore, fAssignee, fTag, fDate, saved])
+  useEffect(() => { setPage(0); setSelected(new Set()) }, [tab, debouncedSearch, fStore, fAssignee, fTag, fDate, saved, view, ending, wOutlet])
   const pageRows = filtered.slice(page * pageSize, page * pageSize + pageSize)
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
+
+  // What's in each order on this page that didn't come with it: finished orders
+  // and ones from another store, read from their own items, with Prexty's
+  // picture for a product that has none.
+  const [rowItems, setRowItems] = useState<Record<string, WorkItem[]>>({})
+  const wantItems = work ? pageRows.filter((o: any) => !prextyBoard(o)?.outlets.some(x => x.items.length)).map((o: any) => o.id).join(',') : ''
+  useEffect(() => {
+    const ids = wantItems ? wantItems.split(',').filter(id => !rowItems[id]) : []
+    if (!ids.length || !companyId) return
+    let off = false
+    ;(async () => {
+      try {
+        const { data, error } = await (supabase as any).from('order_items').select('order_id, product_name, sku, quantity, image_url, metadata').in('order_id', ids).limit(3000)
+        if (off || error) return
+        const got: Record<string, WorkItem[]> = Object.fromEntries(ids.map(id => [id, []]))
+        const put = (pics: Record<string, string>) => {
+          for (const id of ids) got[id] = []
+          for (const it of data || []) (got[String(it.order_id)] ||= []).push({
+            name: decodeEntities(it.product_name || 'Item'), note: variationLabel(it) || null, qty: Number(it.quantity) || 1,
+            image: it.image_url || pics[String(it.sku || '').trim()] || null,
+          })
+          setRowItems(m => ({ ...m, ...got }))
+        }
+        put({})
+        const bare = (data || []).filter((it: any) => !it.image_url && it.sku).map((it: any) => it.sku)
+        if (bare.length) { const pics = await prextyImages(companyId, bare); if (!off && Object.keys(pics).length) put({ ...pics }) }
+      } catch {}
+    })()
+    return () => { off = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantItems, companyId])
 
   // Which orders on this page carry team notes or open tasks, so they're seen
   // before anyone opens the order. Re-read when the drawer closes (a note may
@@ -872,6 +994,87 @@ export default function OrdersPage() {
     } catch {}
   }
   const setStatus = (ids: string[], status: string) => patchOrder(ids, { status, ...(status === 'shipped' ? { shipped_at: new Date().toISOString(), fulfilment_status: 'fulfilled' } : {}) }, { type: status === 'shipped' ? 'shipped' : status === 'packed' ? 'packed' : 'status_changed', detail: `Status set to ${statusMeta(status).label}` })
+  // ── Moving a Prexty order on, in Prexty ─────────────────────────────────────
+  const flashLong = (m: string) => { setToast(m); setTimeout(() => setToast(''), 7000) }
+  const sendStage = async (o: any, stage: string, notify: boolean, trackingNote = ''): Promise<string | null> => {
+    try {
+      const res = await authFetch('/api/orders/status', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          companyId, orderId: `prexty-${o.external_order_id}`, status: stage === 'completed' ? 'completed' : 'processing', stage,
+          notifyCustomer: notify, actorName: teamName(me.id) || me.name,
+          ...(trackingNote ? { trackingNote } : {}),
+          ...(stage === 'completed' && o.conversation_id ? { conversationId: o.conversation_id } : {}),
+        }),
+      })
+      const j = await res.json().catch(() => ({}))
+      if (!res.ok || j.error) return String(j.error || `Prexty answered ${res.status}`)
+      const kept = j.prexty || { stage: j.stage || stage, next_stages: Array.isArray(j.nextStages) ? j.nextStages : [] }
+      setOrders(os => os.map(x => x.id === o.id ? { ...x, metadata: { ...(x.metadata || {}), prexty: { ...(x.metadata?.prexty || {}), ...kept } } } : x))
+      const status = statusForStage(kept.stage, o.status === 'on_hold' ? 'awaiting_shipment' : o.status)
+      patchOrder([o.id], status ? { status, ...(status === 'shipped' ? { shipped_at: o.shipped_at || new Date().toISOString(), fulfilment_status: 'fulfilled' } : {}) } : {},
+        { type: 'status_changed', detail: `${j.label || 'Moved on'} in Prexty${notify ? '' : ' · customer not notified'}` })
+      return null
+    } catch (e: any) { return String(e?.message || e) }
+  }
+  // Packing isn't something a customer is told about; the steps after it are.
+  const customerHears = (stage: string) => ['ready_for_collection', 'dispatched', 'completed'].includes(stage)
+  const moveStage = async (o: any, stage: string, label: string, ask?: string | null) => {
+    if (stepBusy) return
+    let notify = true, note = ''
+    if (customerHears(stage)) {
+      const picked = await confirmNotify({
+        title: ask || stageAsk(o, stage) || `${label}?`, confirmLabel: label, tone: 'primary',
+        ...(stage === 'dispatched' ? { input: { label: 'Tracking number (optional)', value: o.tracking_number || '' } } : {}),
+      })
+      if (!picked) return
+      notify = picked.notify; note = picked.text
+    }
+    setStepBusy(o.id)
+    const wrong = await sendStage(o, stage, notify, note)
+    setStepBusy(null)
+    if (wrong) flashLong(`${o.order_number}: ${wrong}`)
+    else flash(`${o.order_number} updated in Prexty${notify || !customerHears(stage) ? '' : '. Customer not notified'}`)
+  }
+  const doStep = async (o: any, s: WorkStep) => {
+    if (s.kind === 'open') return openOrder(o.id)
+    if (s.kind === 'link') { window.open(s.url, '_blank', 'noopener'); return }
+    if (s.kind === 'stage') return moveStage(o, s.stage, s.label, s.ask)
+    if (s.ask && !await confirmDialog({ title: s.ask, confirmLabel: s.label, tone: 'primary' })) return
+    setStatus([o.id], s.status)
+    flash(`${o.order_number} updated`)
+  }
+  // The bulk "Move to": Prexty's orders move in Prexty, the others in Colvy.
+  const bulkMove = async (to: 'processing' | 'ready' | 'dispatched' | 'completed' | 'on_hold' | 'cancelled') => {
+    const rows = orders.filter(o => selected.has(o.id) && placed.get(o.id)?.tab !== 'pos')
+    if (to === 'on_hold') { setStatus(rows.filter(o => placed.get(o.id)?.tab !== 'done').map(o => o.id), 'on_hold'); setSelected(new Set()); return }
+    const px = rows.filter(o => o.sales_channel === 'prexty')
+    const others = rows.filter(o => o.sales_channel !== 'prexty')
+    const go = to === 'cancelled' ? [] : px.map(o => ({ o, stage: bulkStage(o, to) })).filter((x): x is { o: any; stage: string } => !!x.stage)
+    const names = { processing: 'being packed', ready: 'ready', dispatched: 'on the way', completed: 'delivered or collected', cancelled: 'cancelled' }
+    const n = go.length + others.length
+    if (!n) { flashLong(to === 'cancelled' ? 'Cancel Prexty orders in Prexty.' : 'None of these can move there. An unpaid order is completed once its payment is taken.'); return }
+    let notify = true
+    if (go.some(x => customerHears(x.stage))) {
+      const picked = await confirmNotify({ title: `Mark ${n} order${n === 1 ? '' : 's'} ${names[to]}?`, confirmLabel: 'Move them', tone: 'primary', notifyLabel: n === 1 ? 'Notify customer' : 'Notify customers' })
+      if (!picked) return
+      notify = picked.notify
+    } else if (to === 'cancelled' && !await confirmDialog({ title: `Cancel ${n} order${n === 1 ? '' : 's'}?`, confirmLabel: 'Cancel them', cancelLabel: 'Keep them' })) return
+    setSelected(new Set())
+    if (others.length) await setStatus(others.map(o => o.id), { processing: 'awaiting_shipment', ready: 'packed', dispatched: 'shipped', completed: 'shipped', cancelled: 'cancelled' }[to])
+    let done = others.length, wrong = ''
+    for (const x of go) {
+      setToast(`Moving ${done + 1} of ${n}…`)
+      const e = await sendStage(x.o, x.stage, notify)
+      if (e) wrong = `${x.o.order_number}: ${e}`; else done++
+    }
+    const left = rows.length - done
+    flashLong(`${done} order${done === 1 ? '' : 's'} moved${left > 0 ? `, ${left} left as ${left === 1 ? 'it was' : 'they were'}` : ''}${wrong ? `. ${wrong}` : ''}`)
+  }
+  const keepPref = (key: string, value: any) => { if (companyId && me.id) authFetch('/api/user-prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: me.id, companyId, key, value }) }).catch(() => {}) }
+  const pickOutlet = (id: string) => { setSearch(''); setWOutlet(id); keepPref('orders_outlet', { id }) }
+  const pickView = (v: WorkView) => { setSearch(''); setView(v); setEnding(''); setActiveView(null) }
+  const turnSort = () => { const to = oldest ? 'newest' : 'oldest'; const dir = (to === 'oldest') === oldestFirstUsually(view) ? null : to; setWSort(dir); keepPref('orders_sort', { dir }) }
   const assign = (ids: string[], userId: string | null) => patchOrder(ids, { assignee_id: userId, assignee_name: teamName(userId) }, { type: 'assigned', detail: userId ? `Assigned to ${teamName(userId)}` : 'Unassigned' })
   const outletName = (id: string | null) => locations.find(l => l.id === id)?.name || null
   const setDefaultOutletPref = (id: string | null) => {
@@ -891,7 +1094,7 @@ export default function OrdersPage() {
   const confirmSaveView = () => {
     const name = (saveViewName || '').trim()
     if (!name) { setSaveViewName(null); return }
-    const f = { tab, fStore, fAssignee, fTag, fDate, saved, sortCol, sortDir }
+    const f = { tab, fStore, fAssignee, fTag, fDate, saved, sortCol, sortDir, ...(work ? { work: { view, ending, outlet: wOutlet, sort: wSort } } : {}) }
     const existing = savedViews.find(v => v.name.toLowerCase() === name.toLowerCase())
     const v = { id: existing?.id || `v${Date.now()}`, name, f }
     persistViews([...savedViews.filter(x => x.id !== v.id), v]); setActiveView(v.id); flash(`View “${name}” saved`)
@@ -901,6 +1104,12 @@ export default function OrdersPage() {
     const f = v.f || {}
     setTab(f.tab || 'all'); setFStore(f.fStore || 'all'); setFAssignee(f.fAssignee || 'all'); setFTag(f.fTag || 'all'); setFDate(f.fDate || 'all'); setSaved(f.saved || '')
     if (f.sortCol) setSortCol(f.sortCol); if (f.sortDir) setSortDir(f.sortDir)
+    if (work) {
+      // One saved before Prexty's layout: the tab nearest to its status.
+      const w = f.work || { view: ({ awaiting_shipment: 'pack', awaiting_payment: 'unpaid', on_hold: 'hold', manual: 'pack', shipped: 'done', cancelled: 'done', refunded: 'done', alerts: 'alerts' } as any)[f.tab] || 'all',
+        ending: ({ shipped: 'completed', cancelled: 'cancelled', refunded: 'refunded' } as any)[f.tab] || '', outlet: f.fStore === 'unassigned' ? 'none' : f.fStore || 'all', sort: null }
+      setSearch(''); setView(w.view || 'pack'); setEnding(w.ending || ''); setWOutlet(w.outlet || 'all'); setWSort(w.sort || null)
+    }
     setActiveView(v.id)
   }
   const deleteView = (id: string) => { persistViews(savedViews.filter(v => v.id !== id)); if (activeView === id) setActiveView(null) }
@@ -952,7 +1161,7 @@ export default function OrdersPage() {
   }
   const locLabel = fStore === 'all' ? 'All stores' : fStore === 'unassigned' ? 'Unassigned' : (locations.find(l => l.id === fStore)?.name || 'All stores')
   const viewName = savedViews.find(v => v.id === activeView)?.name
-  const filtersOn = tab !== 'all' || !!search || fStore !== 'all' || fAssignee !== 'all' || fTag !== 'all' || fDate !== 'all' || !!saved
+  const filtersOn = (!work && (tab !== 'all' || fStore !== 'all')) || !!search || fAssignee !== 'all' || fTag !== 'all' || fDate !== 'all' || !!saved
   const clearFilters = () => { setTab('all'); setSearch(''); setFStore('all'); setFAssignee('all'); setFTag('all'); setFDate('all'); setSaved(''); setActiveView(null) }
   const stats = [
     { key: 'all', label: 'All orders', n: counts.all, color: '#18181b', icon: 'box' as const },
@@ -965,11 +1174,24 @@ export default function OrdersPage() {
 
   if (loading) return <div style={{ padding: 24, color: 'var(--slate)', display: 'flex', gap: 8 }}><div style={{ width: 18, height: 18, border: '2px solid var(--border)', borderTopColor: ACCENT, borderRadius: '50%', animation: 'ospin .8s linear infinite' }} /><style>{`@keyframes ospin{to{transform:rotate(360deg)}}`}</style>Loading orders…</div>
 
+  const pager = (
+    <div className="ord-foot">
+      <span className="ord-foot-l">Showing {filtered.length === 0 ? 0 : page * pageSize + 1}–{Math.min(filtered.length, (page + 1) * pageSize)} of {filtered.length.toLocaleString('en-AU')}</span>
+      <div className="ord-foot-r">
+        <button type="button" className="ord-icon" disabled={page === 0} onClick={() => setPage(p => Math.max(0, p - 1))} aria-label="Previous page"><OrdIcon name="left" size={17} /></button>
+        <span className="pg">Page {page + 1} of {totalPages}</span>
+        <button type="button" className="ord-icon" disabled={page + 1 >= totalPages} onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))} aria-label="Next page"><OrdIcon name="right" size={17} /></button>
+        <select className="ord-select" aria-label="Orders per page" value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setPage(0) }} style={{ marginLeft: 6, height: 34 }}>{[25, 50, 100].map(n => <option key={n} value={n}>{n} per page</option>)}</select>
+      </div>
+    </div>
+  )
+
   const selCount = selected.size
   const drawerOrder = orders.find(o => o.id === drawerId) || null
 
   return (
     <div className="ord-page" style={{ ['--ord-accent' as any]: ACCENT }}>
+      {work && <style>{WORK_CSS}</style>}
       <Suspense fallback={null}><OrderLinkParam ready={!!companyId} onOrder={openLinkedOrder} /></Suspense>
       <style>{`@keyframes ospin{to{transform:rotate(360deg)}} .tag-opt:hover{background:var(--canvas)} .ord-item:hover{background:var(--canvas)} .ord-note-actions{opacity:0;transition:opacity .12s} .ord-note:hover .ord-note-actions{opacity:1}
         @keyframes ordFade{from{opacity:0}to{opacity:1}}
@@ -1192,8 +1414,16 @@ export default function OrdersPage() {
         </div>
       </div>
 
+      {/* Prexty's layout: what has to be done, and for which outlet */}
+      {work && (
+        <WorkHead view={view} onView={pickView} counts={workCounts.tabs} ending={ending} onEnding={setEnding} searching={searching}
+          outlet={wOutlet} onOutlet={pickOutlet}
+          outlets={[...locations.map(l => ({ id: l.id, name: l.name, colour: colours[l.id] || 6, n: workCounts.outs[l.id] || 0 })),
+            ...(workCounts.outs.none || wOutlet === 'none' ? [{ id: 'none', name: 'No outlet', colour: 6, n: workCounts.outs.none || 0 }] : [])]} />
+      )}
+
       {/* Stats — click one to show just those orders */}
-      <div className="ord-stats">
+      {!work && <div className="ord-stats">
         {stats.map(st => (
           <button key={st.key} type="button" className={`ord-stat${tab === st.key ? ' on' : ''}`} aria-pressed={tab === st.key}
             onClick={() => setTab(tab === st.key && st.key !== 'all' ? 'all' : st.key)} title={`Show ${st.label.toLowerCase()}`}>
@@ -1204,12 +1434,12 @@ export default function OrdersPage() {
             </span>
           </button>
         ))}
-      </div>
+      </div>}
 
-      <div className="ord-card">
+      <div className={`ord-card${work ? ' is-tools' : ''}`}>
         <div className="ord-tools">
           {/* Status chips. Right-click one (or use the star) to make it your default. */}
-          <div className="ord-row1">
+          {!work && <div className="ord-row1">
             <div className="ord-chips" role="tablist" aria-label="Order status">
               {STATUS_TABS.map(t => {
                 const on = tab === t.key
@@ -1231,7 +1461,7 @@ export default function OrdersPage() {
               aria-label={defaultStatus === tab ? 'Clear default status' : 'Make this status my default'}>
               <OrdIcon name="star" size={17} fill={defaultStatus === tab} />
             </button>
-          </div>
+          </div>}
 
           {selCount > 0 ? (
             <div className="ord-selbar">
@@ -1269,26 +1499,38 @@ export default function OrdersPage() {
                     onManage={() => { setTagMenuOpen(false); setManageTagsOpen(true) }} />
                 )}
               </div>
-              <select className="ord-select" aria-label="Update status" value="" onChange={e => { if (e.target.value) { setStatus([...selected], e.target.value); setSelected(new Set()) } }}>
+              {work ? (
+                <select className="ord-select" aria-label="Move to" value="" onChange={e => { if (e.target.value) bulkMove(e.target.value as any) }}>
+                  <option value="">Move to…</option>
+                  <option value="processing">Being packed</option>
+                  <option value="ready">Ready to send or collect</option>
+                  <option value="dispatched">On the way</option>
+                  <option value="completed">Delivered or collected</option>
+                  <option value="on_hold">On hold</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              ) : <select className="ord-select" aria-label="Update status" value="" onChange={e => { if (e.target.value) { setStatus([...selected], e.target.value); setSelected(new Set()) } }}>
                 <option value="">Update status…</option>
                 <option value="awaiting_shipment">Awaiting shipment</option>
                 <option value="packed">Packed</option>
                 <option value="on_hold">On hold</option>
                 <option value="shipped">Shipped</option>
                 <option value="cancelled">Cancelled</option>
-              </select>
+              </select>}
               <button type="button" className="ord-pill" onClick={() => flash('Allocation arrives with the inventory phase.')}>Allocate</button>
               <button type="button" className="ord-icon" onClick={() => setSelected(new Set())} title="Clear selection" aria-label="Clear selection"><OrdIcon name="x" size={17} /></button>
             </div>
           ) : (
             <div className="ord-row2">
+              {work && <label className="ow-pick" title="Select all on this page"><input type="checkbox" className="ord-check" aria-label="Select all on this page" checked={false} disabled={!pageRows.length} onChange={toggleAll} /></label>}
               <div className="ord-search-wrap">
                 <OrdIcon name="search" size={16} />
-                <input className="ord-search" value={search} onFocus={ensureItemIndex} onChange={e => { ensureItemIndex(); setSearch(e.target.value) }} placeholder="Order #, name, phone, email, address, SKU, product…" aria-label="Search orders" />
+                <input className="ord-search" value={search} onFocus={ensureItemIndex} onChange={e => { ensureItemIndex(); setSearch(e.target.value) }} placeholder={work ? 'Find an order: number, customer, phone, postcode or product' : 'Order #, name, phone, email, address, SKU, product…'} aria-label="Search orders" />
                 {search && <button type="button" className="ord-search-x" onClick={() => setSearch('')} title="Clear search" aria-label="Clear search"><OrdIcon name="x" size={13} /></button>}
               </div>
               <div className="ord-row2-rest">
-                {locations.length > 0 && (
+                {work && <WorkSort oldest={oldest} onToggle={turnSort} />}
+                {!work && locations.length > 0 && (
                   <div className="ord-pop">
                     <button type="button" className={`ord-pill${fStore !== 'all' ? ' set' : ''}`} aria-expanded={locMenuOpen} onClick={() => setLocMenuOpen(v => !v)}>
                       <OrdIcon name="pin" size={15} /><span className="ord-pill-t">{locLabel}</span><OrdIcon name="chev" size={14} className="cv-chev" />
@@ -1410,7 +1652,7 @@ export default function OrdersPage() {
         </div>
 
         {/* Table */}
-        <div className="ord-scrollbox">
+        {!work && <div className="ord-scrollbox">
           <table className="ord-table">
             <thead>
               <tr>
@@ -1470,18 +1712,34 @@ export default function OrdersPage() {
               })}
             </tbody>
           </table>
-        </div>
-        {/* Pagination */}
-        <div className="ord-foot">
-          <span className="ord-foot-l">Showing {filtered.length === 0 ? 0 : page * pageSize + 1}–{Math.min(filtered.length, (page + 1) * pageSize)} of {filtered.length.toLocaleString('en-AU')}</span>
-          <div className="ord-foot-r">
-            <button type="button" className="ord-icon" disabled={page === 0} onClick={() => setPage(p => Math.max(0, p - 1))} aria-label="Previous page"><OrdIcon name="left" size={17} /></button>
-            <span className="pg">Page {page + 1} of {totalPages}</span>
-            <button type="button" className="ord-icon" disabled={page + 1 >= totalPages} onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))} aria-label="Next page"><OrdIcon name="right" size={17} /></button>
-            <select className="ord-select" aria-label="Orders per page" value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setPage(0) }} style={{ marginLeft: 6, height: 34 }}>{[25, 50, 100].map(n => <option key={n} value={n}>{n} per page</option>)}</select>
-          </div>
-        </div>
+        </div>}
+        {!work && pager}
       </div>
+
+      {work && (
+        <div className="ow">
+          {pageRows.length === 0
+            ? <WorkEmpty view={searching ? 'all' : view} narrowed={orders.length > 0 && filtersOn} onClear={clearFilters} />
+            : <div className="ow-list">
+              {pageRows.map((o: any) => (
+                <WorkRow key={o.id} o={o} view={searching ? 'all' : view} live={live} outlet={searching ? 'all' : wOutlet}
+                  outlets={outletsFor(o, rowItems[o.id], live, outletName, colours)} colours={colours}
+                  busy={stepBusy === o.id} selected={selected.has(o.id)} open={drawerId === o.id}
+                  onToggle={() => toggleOne(o.id)} onOpen={() => openOrder(o.id)}
+                  onStep={s => doStep(o, s)} onMove={(stage, label) => moveStage(o, stage, label)}
+                  onHold={() => { setStatus([o.id], 'on_hold'); flash(`${o.order_number} put on hold in Colvy`) }}
+                  onSlip={() => openPrint('packing_slip', [o.id])} onMessage={() => setMessageIds([o.id])}
+                  onCopyLink={url => copyToClipboard(url, flash)}
+                  source={<OrderSourceIcon o={o} size={11} />}
+                  flags={<>{noteFlag(o)}{copyFlag(o)}</>}
+                  tags={Array.isArray(o.tags) && o.tags.length ? o.tags.slice(0, 4).map((t: string) => <TagChip key={t} name={t} color={tagColor(t)} />) : null}
+                  assignee={o.assignee_name || teamName(o.assignee_id) ? <Avatar name={o.assignee_name || teamName(o.assignee_id)} /> : null}
+                  handName={outletName(handOutlet(o))} />
+              ))}
+            </div>}
+          {filtered.length > 0 && <div className="ow-foot">{pager}</div>}
+        </div>
+      )}
 
       {toast && <div style={{ position: 'fixed', bottom: 22, left: '50%', transform: 'translateX(-50%)', background: 'var(--ink)', color: '#fff', padding: '10px 16px', borderRadius: 10, fontSize: 13, fontWeight: 600, zIndex: 5000, boxShadow: '0 8px 24px rgba(0,0,0,0.2)' }}>{toast}</div>}
 
@@ -1490,6 +1748,7 @@ export default function OrdersPage() {
           tagDefs={tagDefs} tagColor={tagColor} onEnsureTag={ensureTagDef} onManageTags={() => setManageTagsOpen(true)}
           onClose={() => setDrawerId(null)}
           onPatch={(patch, ev) => patchOrder([drawerOrder.id], patch, ev)}
+          work={work ? { live, busy: stepBusy === drawerOrder.id, onStep: (st: WorkStep) => doStep(drawerOrder, st), outlets: outletsFor(drawerOrder, undefined, live, outletName, colours) } : null}
           onFlash={flash} teamName={teamName} outletName={outletName} fullScreen={drawerFull}
           onLabel={(o: Order) => setLabelOrder(o)}
           onPrintSlip={(id: string) => openPrint('packing_slip', [id])}
@@ -2176,7 +2435,7 @@ function withMentions(text: string, team: { name: string }[]): React.ReactNode {
   return out
 }
 
-function OrderDrawer({ order, companyId, me, team, locations, accent, allTags, tagDefs, tagColor, onEnsureTag, onManageTags, onClose, onPatch, onFlash, onLabel, onPrintSlip, onPrintLabel, onLabelPdf, teamName, outletName, fullScreen = false }: any) {
+function OrderDrawer({ order, companyId, me, team, locations, accent, allTags, tagDefs, tagColor, onEnsureTag, onManageTags, onClose, onPatch, onFlash, onLabel, onPrintSlip, onPrintLabel, onLabelPdf, teamName, outletName, fullScreen = false, work = null }: any) {
   const ACCENT = accent || 'var(--coral)'
   const [items, setItems] = useState<any[]>([])
   // Coupon codes, discount and manual fees — not stored on the synced order row,
@@ -2293,7 +2552,7 @@ function OrderDrawer({ order, companyId, me, team, locations, accent, allTags, t
       if (!res.ok || j.error) onFlash(`Failed: ${j.error || res.status}`)
       else {
         // A Prexty order also keeps Prexty's answer: where it is now, so Complete goes.
-        const prextyMeta = isPrextyOrder ? { metadata: { ...(order.metadata || {}), prexty: { ...(order.metadata?.prexty || {}), stage: j.stage || 'completed', next_stages: Array.isArray(j.nextStages) ? j.nextStages : [] } } } : {}
+        const prextyMeta = isPrextyOrder ? { metadata: { ...(order.metadata || {}), prexty: { ...(order.metadata?.prexty || {}), stage: j.stage || 'completed', next_stages: Array.isArray(j.nextStages) ? j.nextStages : [], ...(j.prexty || {}) } } } : {}
         onPatch({ status: 'shipped', fulfilment_status: 'fulfilled', ...prextyMeta }, { type: 'status_changed', detail: `Marked completed in ${storeName}${picked.notify ? '' : ' · customer not notified'}` }); order.status = 'shipped'; onFlash(picked.notify ? 'Order marked completed' : 'Order completed. Customer not notified')
       }
     } catch (e: any) { onFlash(`Error: ${e?.message || e}`) }
@@ -2690,7 +2949,9 @@ function OrderDrawer({ order, companyId, me, team, locations, accent, allTags, t
   }
   const removeTag = (t: string) => { const next = (order.tags || []).filter((x: string) => x !== t); onPatch({ tags: next }); order.tags = next }
 
-  const sm = statusMeta(displayStatus(order))
+  // An order from Prexty says where it is in Prexty's words, as on the page behind.
+  const inPrexty = isPrextyOrder && !!prextyStageOf(order)
+  const sm = inPrexty ? { ...statusMeta(displayStatus(order)), label: workLabel(order), fg: ({ good: '#15803d', wait: '#b45309', off: '#6b7280', on: '#1d4ed8' } as const)[workTone(order)] } : statusMeta(displayStatus(order))
   const age = orderAge(order.order_date)
   const addr = order.shipping_address || {}
   const store = locations.find((l: any) => l.id === order.store_location_id)?.name
@@ -2972,15 +3233,18 @@ function OrderDrawer({ order, companyId, me, team, locations, accent, allTags, t
             </div>
             {order.order_date && <div className="od-placed">Placed {when(order.order_date)}{order.sales_channel ? ` · ${channelMeta(order.sales_channel).label}` : ''}</div>}
 
+            {/* Where it goes out from, what's to pay and the next step, as on its row */}
+            {work && <WorkStrip o={order} live={work.live} outlets={work.outlets} busy={work.busy} onStep={work.onStep} />}
+
             {/* Quick actions — one row that scrolls sideways when it runs out of room */}
             <div className="od-acts">
-              {act(<svg {...I}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 10h18" /></svg>, 'Create label', () => onLabel(order), { primary: true })}
+              {act(<svg {...I}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 10h18" /></svg>, 'Create label', () => onLabel(order), { primary: !inPrexty })}
               {order.tracking_number && act(<svg {...I}><polyline points="6 9 6 2 18 2 18 9" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="8" /></svg>, 'Reprint', () => labelAction('reprint'))}
               {order.tracking_number && act(<svg {...I}><circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" /></svg>, 'Void label', () => labelAction('void'))}
               {act(<svg {...I}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><path d="M9 15h6" /></svg>, 'Slip', () => onPrintSlip(order.id))}
               {companyId && act(<svg {...I}><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>, 'Receipt', () => setSendReceipt(true))}
               {act(<svg {...I}><rect x="8" y="2" width="8" height="4" rx="1" /><path d="M9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3" /><path d="m9 14 2 2 4-4" /></svg>, 'Pick', () => { setPickMode(v => { const n = !v; if (n) { const el = document.getElementById('ord-items-panel'); el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); onFlash('Picking — tap each item as you pick it') } return n }) }, { on: pickMode })}
-              {act(<svg {...I}><path d="M20 6 9 17l-5-5" /></svg>, order.status === 'packed' ? 'Packed' : 'Pack', () => {
+              {!inPrexty && act(<svg {...I}><path d="M20 6 9 17l-5-5" /></svg>, order.status === 'packed' ? 'Packed' : 'Pack', () => {
                 const wasPacked = order.status === 'packed'
                 const next = wasPacked ? 'awaiting_shipment' : 'packed'
                 onPatch({ status: next }, { type: wasPacked ? 'unpacked' : 'packed', detail: wasPacked ? 'Marked unpacked' : 'Marked packed' }); order.status = next
@@ -2988,7 +3252,7 @@ function OrderDrawer({ order, companyId, me, team, locations, accent, allTags, t
                 onFlash(wasPacked ? 'Order unpacked' : 'Order marked packed')
               }, { on: order.status === 'packed' })}
               {isClickCollect(order) && act(<svg {...I}><rect x="2" y="4" width="20" height="16" rx="2" /><path d="m22 7-10 5L2 7" /></svg>, actBusy === 'notify' ? 'Notifying…' : 'Notify pickup', notifyPickup)}
-              {isClickCollect(order) && act(<svg {...I}><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" /><path d="M3 6h18" /><path d="m9 12 2 2 4-4" /></svg>, 'Collected', markCollected, { on: order.status === 'shipped' })}
+              {isClickCollect(order) && !inPrexty && act(<svg {...I}><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" /><path d="M3 6h18" /><path d="m9 12 2 2 4-4" /></svg>, 'Collected', markCollected, { on: order.status === 'shipped' })}
               {act(<svg {...I}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>, 'Message', () => { if (convHref) location.href = convHref; else if (canContact) startConversation(); else onFlash('No email or phone for this customer') })}
               {act(<svg {...I}><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>, 'Note', () => { const el = document.getElementById('ord-note') as HTMLTextAreaElement | null; el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); el?.focus() })}
             </div>

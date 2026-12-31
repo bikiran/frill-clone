@@ -31,6 +31,8 @@ export type ConfirmOptions = {
   icon?: 'question' | 'info'
   /** A tick box under the message; its state comes back from confirmWithCheck. */
   check?: ConfirmCheck
+  /** One line to fill in, above the tick box; it comes back from confirmNotify as `text`. */
+  input?: { label: string; placeholder?: string; value?: string }
 }
 
 export type ConfirmCheck = {
@@ -42,15 +44,15 @@ export type ConfirmCheck = {
   defaultChecked?: boolean
 }
 
-function open(o: ConfirmOptions): Promise<{ ok: boolean; checked: boolean }> {
+function open(o: ConfirmOptions): Promise<{ ok: boolean; checked: boolean; text: string }> {
   const fallback = o.check?.defaultChecked !== false
-  if (typeof document === 'undefined') return Promise.resolve({ ok: false, checked: fallback })
+  if (typeof document === 'undefined') return Promise.resolve({ ok: false, checked: fallback, text: '' })
   return new Promise(resolve => {
     const host = document.createElement('div')
     document.body.appendChild(host)
     const root = createRoot(host)
-    const done = (ok: boolean, checked: boolean) => {
-      resolve({ ok, checked })
+    const done = (ok: boolean, checked: boolean, text: string) => {
+      resolve({ ok, checked, text })
       setTimeout(() => { root.unmount(); host.remove() }, 220)
     }
     root.render(<Dialog {...o} onDone={done} />)
@@ -70,9 +72,9 @@ export function confirmWithCheck(opts: ConfirmOptions & { check: ConfirmCheck })
 /**
  * The "Notify customer" tick, ticked by default. Resolves null when cancelled,
  * else whether to tell the customer. `channel` names how they'd hear, e.g.
- * "SMS or email".
+ * "SMS or email". `text` is what was typed in `input`, when there is one.
  */
-export async function confirmNotify(opts: ConfirmOptions & { notifyLabel?: string; notifyHint?: string; notifyHintOff?: string }): Promise<{ notify: boolean } | null> {
+export async function confirmNotify(opts: ConfirmOptions & { notifyLabel?: string; notifyHint?: string; notifyHintOff?: string }): Promise<{ notify: boolean; text: string } | null> {
   const { notifyLabel, notifyHint, notifyHintOff, ...o } = opts
   const r = await open({
     ...o,
@@ -82,7 +84,7 @@ export async function confirmNotify(opts: ConfirmOptions & { notifyLabel?: strin
       hintOff: notifyHintOff || 'Nothing is sent to the customer about this.',
     },
   })
-  return r.ok ? { notify: r.checked } : null
+  return r.ok ? { notify: r.checked, text: r.text.trim() } : null
 }
 
 // In-app replacement for window.alert(): one button, never a browser popup.
@@ -101,15 +103,16 @@ function split(o: ConfirmOptions) {
 
 const DANGER = /\b(delete|remove|cancel|discard|disconnect|revoke|clear|reset|archive|end|leave|block)\b/i
 
-function Dialog({ onDone, confirmLabel, cancelLabel, tone, hideCancel, icon, check, ...o }: ConfirmOptions & { onDone: (v: boolean, checked: boolean) => void }) {
+function Dialog({ onDone, confirmLabel, cancelLabel, tone, hideCancel, icon, check, input, ...o }: ConfirmOptions & { onDone: (v: boolean, checked: boolean, text: string) => void }) {
   const [closing, setClosing] = useState<null | boolean>(null)
   const [checked, setChecked] = useState(check?.defaultChecked !== false)
   const checkedRef = useRef(checked)
   checkedRef.current = checked
+  const textRef = useRef(input?.value || '')
   const okRef = useRef<HTMLButtonElement>(null)
   const { title, body } = split(o)
   const danger = tone ? tone === 'danger' : DANGER.test(`${o.title || ''} ${o.message || ''}`)
-  const close = (v: boolean) => { if (closing !== null) return; setClosing(v); onDone(v, checkedRef.current) }
+  const close = (v: boolean) => { if (closing !== null) return; setClosing(v); onDone(v, checkedRef.current, textRef.current) }
   // "Remove X from…?" → a "Remove" button, rather than a generic "Yes".
   const verb = (o.title || o.message || '').match(/^\s*(delete|remove|cancel|discard|disconnect|revoke|clear|reset|archive|end|leave|block|send|text|publish|archive|restore|resend|refund|mark|move|merge|unlink|suspend|reactivate)\b/i)?.[1]
   const okLabel = confirmLabel || (verb ? verb.charAt(0).toUpperCase() + verb.slice(1).toLowerCase() : danger ? 'Yes, continue' : 'OK')
@@ -154,6 +157,11 @@ function Dialog({ onDone, confirmLabel, cancelLabel, tone, hideCancel, icon, che
           .cd-actions{flex-direction:column-reverse}
           .cd-btn{min-height:48px;width:100%;font-size:15px}
         }
+        .cd-input{display:block;margin:16px 0 0}
+        .cd-input span{display:block;font-size:13px;font-weight:600;color:var(--slate,#6b7280);margin-bottom:6px}
+        .cd-input input{width:100%;box-sizing:border-box;height:42px;padding:0 13px;border:1.5px solid var(--border,#e5e7eb);border-radius:12px;background:#fff;color:var(--ink,#111);font:inherit;font-size:14.5px;outline:none}
+        .cd-input input:focus{border-color:var(--coral,#ff7a6b);box-shadow:0 0 0 3px rgba(255,122,107,.18)}
+        @media(max-width:560px){.cd-input input{height:46px;font-size:16px}}
         .cd-check{display:flex;gap:11px;align-items:flex-start;margin:16px 0 0;padding:12px 13px;border-radius:13px;background:#f6f6f7;cursor:pointer;user-select:none;transition:background .15s}
         .cd-check:hover{background:#f0f0f2}
         .cd-check input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
@@ -183,6 +191,12 @@ function Dialog({ onDone, confirmLabel, cancelLabel, tone, hideCancel, icon, che
             {body && <div id="cd-body" style={{ fontSize: 13.5, color: 'var(--slate,#6b7280)', marginTop: 6, lineHeight: 1.55, whiteSpace: 'pre-line' }}>{body}</div>}
           </div>
         </div>
+        {input && (
+          <label className="cd-input">
+            <span>{input.label}</span>
+            <input type="text" defaultValue={input.value || ''} placeholder={input.placeholder} autoComplete="off" maxLength={200} onChange={e => { textRef.current = e.target.value }} />
+          </label>
+        )}
         {check && (
           <label className={`cd-check${checked ? ' on' : ''}`}>
             <input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} />
