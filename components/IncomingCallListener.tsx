@@ -1085,6 +1085,12 @@ export default function IncomingCallListener({ companyId, agentName, showStatusP
     // instead of ringing again.
     const cid = callIdRef.current || callRef.current?.id
     if (cid) declinedIds.current.add(cid)
+    // This stops only our own phone. Tell Colvy too, so the AI can take the
+    // call straight away when the owner has that on (lib/declined-call);
+    // otherwise everyone else's keeps ringing, as before.
+    if (provider === 'twilio' && incoming?.callRowId) {
+      authFetch(`/api/calls/${incoming.callRowId}/decline`, { method: 'POST' }).catch(() => {})
+    }
     try {
       if (provider === 'twilio') callRef.current?.reject?.()
       // Telnyx: reject the ringing invite. hangup() sends the decline; some SDK

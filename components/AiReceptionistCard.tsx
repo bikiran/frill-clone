@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { authFetch } from '@/lib/auth-fetch'
 import { CK_ICON, CkHead, CkOption, CkSave, CkStyle, CkToggle } from '@/components/calls/CallKit'
 import {
-  PHONE_MODES, PHONE_SKILLS, DUE_HOURS, MAX_GREETING, MAX_NEVER_LINES, defaultGreeting, greetingSaysAi, receptionistSummary,
+  PHONE_MODES, PHONE_SKILLS, DUE_HOURS, MAX_GREETING, MAX_NEVER_LINES, defaultGreeting, greetingSaysAi, modeRingsTeam, receptionistSummary,
   type PhoneMode, type PhoneSkill, type PhoneSkills,
 } from '@/lib/phone-receptionist'
 
@@ -15,14 +15,14 @@ import {
 
 type Form = {
   enabled: boolean; numbers: string; voice: string; stt: string
-  mode: PhoneMode; alsoNoAnswer: boolean; greeting: string; skills: PhoneSkills; never: string
+  mode: PhoneMode; alsoNoAnswer: boolean; onDecline: boolean; greeting: string; skills: PhoneSkills; never: string
   assigneeId: string; urgentPriority: 'high' | 'normal'; dueHours: string
 }
 
 // What /api/phone-agent sends: the saved settings plus what the card needs to explain them.
 type Option = { id: string; label: string }
 type Data = {
-  enabled: boolean; testNumbers: string[]; voice: string; stt: string; mode: PhoneMode; alsoNoAnswer: boolean; greeting: string
+  enabled: boolean; testNumbers: string[]; voice: string; stt: string; mode: PhoneMode; alsoNoAnswer: boolean; onDecline: boolean; greeting: string
   skills: PhoneSkills; neverDiscuss: string[]; tasks: { assigneeId: string | null; urgentPriority: 'high' | 'normal'; dueHours: number | null }
   voices: Option[]; sttOptions: Option[]; maxTestNumbers: number; supported: boolean; realtime: boolean; productNames: number
   companyName: string; ringSeconds: number; voicemailEnabled: boolean; paused: boolean; bookable: boolean; hoursKnown: boolean
@@ -31,7 +31,7 @@ type Data = {
 
 const toForm = (x: Data): Form => ({
   enabled: !!x.enabled, numbers: (x.testNumbers || []).join(', '), voice: x.voice || '', stt: x.stt || '',
-  mode: x.mode || 'test', alsoNoAnswer: !!x.alsoNoAnswer, greeting: x.greeting || '', skills: { ...x.skills }, never: (x.neverDiscuss || []).join('\n'),
+  mode: x.mode || 'test', alsoNoAnswer: !!x.alsoNoAnswer, onDecline: !!x.onDecline, greeting: x.greeting || '', skills: { ...x.skills }, never: (x.neverDiscuss || []).join('\n'),
   assigneeId: x.tasks?.assigneeId || '', urgentPriority: x.tasks?.urgentPriority === 'normal' ? 'normal' : 'high', dueHours: x.tasks?.dueHours ? String(x.tasks.dueHours) : '',
 })
 
@@ -60,7 +60,7 @@ export default function AiReceptionistCard({ companyId }: { companyId: string })
   const set = (patch: Partial<Form>) => setF({ ...f, ...patch })
   const dirty = JSON.stringify(f) !== JSON.stringify(saved)
   const testNumbers = f.numbers.split(/[,\n]/).map(n => n.trim()).filter(n => n.replace(/\D/g, '').length >= 8)
-  const summary = receptionistSummary({ enabled: f.enabled, testNumbers, mode: f.mode, alsoNoAnswer: f.alsoNoAnswer }, { ringSeconds: d.ringSeconds, paused: d.paused, voicemailEnabled: d.voicemailEnabled })
+  const summary = receptionistSummary({ enabled: f.enabled, testNumbers, mode: f.mode, alsoNoAnswer: f.alsoNoAnswer, onDecline: f.onDecline }, { ringSeconds: d.ringSeconds, paused: d.paused, voicemailEnabled: d.voicemailEnabled })
   const standard = defaultGreeting(d.companyName || 'your business', { reason: f.mode === 'test' ? 'no_answer' : f.mode, skills: f.skills, bookable: !!d.bookable })
   const status = !saved?.enabled ? { t: 'Off', c: '#475569', b: '#f1f5f9' } : saved.mode === 'test' ? { t: 'Test', c: '#7c3aed', b: '#f3e8ff' } : { t: 'Live', c: '#15803d', b: '#dcfce7' }
 
@@ -71,7 +71,7 @@ export default function AiReceptionistCard({ companyId }: { companyId: string })
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           companyId, enabled: f.enabled, testNumbers: f.numbers, voice: f.voice, stt: f.stt,
-          mode: f.mode, alsoNoAnswer: f.alsoNoAnswer, greeting: f.greeting, skills: f.skills, neverDiscuss: f.never,
+          mode: f.mode, alsoNoAnswer: f.alsoNoAnswer, onDecline: f.onDecline, greeting: f.greeting, skills: f.skills, neverDiscuss: f.never,
           tasks: { assigneeId: f.assigneeId || null, urgentPriority: f.urgentPriority, dueHours: f.dueHours ? Number(f.dueHours) : null },
         }),
       })
@@ -107,6 +107,12 @@ export default function AiReceptionistCard({ companyId }: { companyId: string })
           {f.mode === 'after_hours' && (
             <div style={{ marginTop: 8 }}>
               <CkToggle plain on={f.alsoNoAnswer} onChange={v => set({ alsoNoAnswer: v })} title={`Also answer during opening hours when nobody picks up within ${d.ringSeconds || 25} seconds`} />
+            </div>
+          )}
+          {modeRingsTeam(f.mode) && (
+            <div style={{ marginTop: 8 }}>
+              <CkToggle plain on={f.onDecline} onChange={v => set({ onDecline: v })} title="Answer declined calls straight away"
+                sub="When someone on your team presses Decline, the AI takes the call and everyone else’s phone stops ringing. Off: the others keep ringing first." />
             </div>
           )}
           {f.mode === 'after_hours' && !d.hoursKnown && note(<>We can&rsquo;t tell your opening hours right now, so the AI won&rsquo;t know when you&rsquo;re closed. Connect Google Business Profile so it has your hours.</>)}

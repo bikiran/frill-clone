@@ -15,12 +15,12 @@
 /** When the AI answers. Test numbers are always answered straight away, whatever the mode. */
 export type PhoneMode = 'test' | 'after_hours' | 'no_answer' | 'always'
 /** Why the AI took a particular call (kept on the call, shown on its transcript). */
-export type AnswerReason = PhoneMode
+export type AnswerReason = PhoneMode | 'declined'
 
 export const PHONE_MODES: { id: PhoneMode; label: string; about: string }[] = [
   { id: 'test', label: 'Test numbers only', about: 'Only calls from your test numbers, straight away. Everyone else is handled as normal.' },
   { id: 'after_hours', label: 'Out of hours', about: 'When you’re closed (by your opening hours, including Google holiday hours), the AI answers straight away. While you’re open, calls ring your team as normal.' },
-  { id: 'no_answer', label: 'When nobody answers', about: 'Your team’s phones ring first. If nobody picks up, the AI answers instead of voicemail (straight away if nobody’s online).' },
+  { id: 'no_answer', label: 'When nobody answers', about: 'Your team’s phones ring first. If nobody picks up, or everyone declines, the AI answers instead of voicemail (straight away if nobody’s online).' },
   { id: 'always', label: 'Always', about: 'The AI answers every call straight away. Your team’s phones won’t ring.' },
 ]
 
@@ -60,6 +60,13 @@ export type ReceptionistSettings = {
   mode: PhoneMode
   /** Out of hours mode only: also answer during opening hours when nobody picks up. */
   alsoNoAnswer: boolean
+  /**
+   * When someone on the team presses Decline, the AI takes the call then and
+   * there: the other phones stop ringing. Off: the others keep ringing first.
+   * Only in the modes where the team's phones ring for real callers
+   * (answersDeclined).
+   */
+  onDecline: boolean
   /** The owner's own greeting ('' = the standard one). {business} becomes the business name. */
   greeting: string
   skills: PhoneSkills
@@ -91,6 +98,7 @@ export function cleanReceptionist(raw: unknown): ReceptionistSettings {
   return {
     mode,
     alsoNoAnswer: !!(r.alsoNoAnswer ?? r.also_no_answer),
+    onDecline: !!(r.onDecline ?? r.on_decline),
     greeting: oneLine(r.greeting, MAX_GREETING),
     skills,
     neverDiscuss: Array.from(new Set<string>(never)).slice(0, MAX_NEVER_LINES),
@@ -106,7 +114,7 @@ export function cleanReceptionist(raw: unknown): ReceptionistSettings {
 /** How the settings are saved (alongside the phone agent's test numbers, voice and speech recognition). */
 export function receptionistLimits(s: ReceptionistSettings): Record<string, unknown> {
   return {
-    mode: s.mode, also_no_answer: s.alsoNoAnswer, greeting: s.greeting, skills: s.skills, never_discuss: s.neverDiscuss,
+    mode: s.mode, also_no_answer: s.alsoNoAnswer, on_decline: s.onDecline, greeting: s.greeting, skills: s.skills, never_discuss: s.neverDiscuss,
     tasks: { assignee_id: s.tasks.assigneeId, assignee_name: s.tasks.assigneeName, urgent_priority: s.tasks.urgentPriority, due_hours: s.tasks.dueHours },
   }
 }
@@ -120,7 +128,15 @@ export function isTestCaller(testNumbers: string[], from: string): boolean {
   return t.length >= 8 && testNumbers.some(n => phoneTail(n) === t)
 }
 
-type Decidable = { enabled: boolean; testNumbers: string[]; mode: PhoneMode; alsoNoAnswer: boolean }
+type Decidable = { enabled: boolean; testNumbers: string[]; mode: PhoneMode; alsoNoAnswer: boolean; onDecline?: boolean }
+
+/** Modes where the team's phones ring first, so there's something to decline. */
+export const modeRingsTeam = (mode: PhoneMode) => mode === 'no_answer' || mode === 'after_hours'
+
+/** Does the AI take a call as soon as someone on the team presses Decline? */
+export function answersDeclined(s: Pick<Decidable, 'enabled' | 'mode' | 'onDecline'>): boolean {
+  return s.enabled && !!s.onDecline && modeRingsTeam(s.mode)
+}
 
 /**
  * Whether the AI answers this call now, and why; null means handle the call
@@ -129,14 +145,16 @@ type Decidable = { enabled: boolean; testNumbers: string[]; mode: PhoneMode; als
  *   moment 'incoming'  — the call has just come in, before anyone is rung.
  *   moment 'no_answer' — where voicemail would start: nobody picked up within
  *                        the ring time, or nobody was online to ring.
+ *   moment 'declined'  — someone on the team pressed Decline while it rang.
  *   closedNow          — by the opening hours: true closed, false open, null
  *                        can't tell (then it isn't treated as closed).
  *   paused             — "Pause all agents" is on: only test numbers still work.
  */
-export function aiAnswerDecision(s: Decidable, call: { from: string; moment: 'incoming' | 'no_answer'; closedNow?: boolean | null; paused?: boolean }): AnswerReason | null {
+export function aiAnswerDecision(s: Decidable, call: { from: string; moment: 'incoming' | 'no_answer' | 'declined'; closedNow?: boolean | null; paused?: boolean }): AnswerReason | null {
   if (!s.enabled) return null
   if (call.moment === 'incoming' && isTestCaller(s.testNumbers, call.from)) return 'test'
   if (call.paused) return null
+  if (call.moment === 'declined') return answersDeclined(s) ? 'declined' : null
   switch (s.mode) {
     case 'always': return call.moment === 'incoming' ? 'always' : null
     case 'after_hours':
@@ -249,14 +267,19 @@ export function receptionistSummary(s: Decidable, opts: { ringSeconds?: number |
   const after = opts.voicemailEnabled === false ? 'then they’re missed' : 'then go to voicemail'
   if (!s.enabled) return `The AI receptionist is off. Calls ring your team as normal, ${after}.`
   const test = s.testNumbers.length ? ' Your test numbers always get the AI straight away.' : ''
+  const declines = answersDeclined(s)
   const paused = opts.paused && s.mode !== 'test' ? ' It’s paused right now, because all agents are paused, so only your test numbers get the AI.' : ''
   switch (s.mode) {
     case 'after_hours':
       return (s.alsoNoAnswer
-        ? `The AI answers out of hours and when nobody picks up within ${ring} seconds.`
+        ? declines
+          ? `The AI answers out of hours, when nobody picks up within ${ring} seconds, and straight away when someone declines.`
+          : `The AI answers out of hours and when nobody picks up within ${ring} seconds.`
+        : declines
+          ? `The AI answers out of hours, and straight away when someone declines. Other calls ring your team while you’re open, ${after}.`
         : `The AI answers out of hours. While you’re open, calls ring your team as normal, ${after}.`) + test + paused
     case 'no_answer':
-      return `The AI answers when nobody picks up within ${ring} seconds.` + test + paused
+      return `The AI answers when nobody picks up within ${ring} seconds${declines ? ', or straight away when someone declines' : ''}.` + test + paused
     case 'always':
       return 'The AI answers every call straight away, so your team’s phones won’t ring.' + test + paused
     default:
