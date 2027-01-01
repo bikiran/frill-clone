@@ -21,6 +21,7 @@ delete process.env.PHONE_AGENT_MODEL
 
 // ── A small PostgREST stand-in, as slow as it's told to be ──────────────────
 let tables = {}, seq = 0, dbMs = 0, reads = []
+let gate = null           // (method, table, body) → holds that one request up until it resolves
 const fail = null
 const UNIQUE = { messages: ['id'] }
 const UNIQUE_FN = {}
@@ -68,6 +69,7 @@ function orFilter(v) {
 async function rest(u, method, headers, body) {
   reads.push(`${method} ${u.pathname.slice('/rest/v1/'.length)}`)
   await new Promise(r => setTimeout(r, dbMs))
+  await gate?.(method, u.pathname.slice('/rest/v1/'.length), body)
   const json = (b, status = 200) => new Response(b === undefined ? null : JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } })
   const name = u.pathname.slice('/rest/v1/'.length)
   const err = fail && fail(method, name, body)
@@ -180,7 +182,7 @@ const row = () => tables.calls[0]
 const state = () => row().routing_state.phone_agent
 const notes = () => tables.messages.filter(m => m.metadata?.phone_agent)
 const world = () => {
-  ai = []; outside = []; reads = []; lines = []; dbMs = 0; prexty = null
+  ai = []; outside = []; reads = []; lines = []; dbMs = 0; prexty = null; gate = null
   answer = () => ({ text: ['We close at ', 'five today.'] })
   tables = {
     companies: [{ id: CO, name: 'Reef Test Shop', plan: 'enterprise' }],
@@ -347,6 +349,65 @@ world()
   row().conversation_id = CONV
   const r = await send({ event: 'prompt', said: 'Hi', memo, n: 1 })
   ok(notes().length === 1 && notes()[0].conversation_id === CONV && openCall(r.done.memo, { callRowId: CALL, companyId: CO }).conversation_id === CONV, 'a conversation linked during the call gets the transcript', notes())
+}
+
+console.log('Two saves at the same moment')
+// Holds the first matching write to the call (already worked out from what it
+// read) until `meanwhile` has finished, then lets it through.
+const overlap = (match, meanwhile) => {
+  let used = false
+  gate = async (method, name, body) => {
+    if (used || method !== 'PATCH' || name !== 'calls' || !match(body?.routing_state?.phone_agent || {})) return
+    used = true
+    await meanwhile()
+  }
+  return () => used
+}
+const Q = 'call me about a quote'
+const quoteFirst = b => (/quote/.test(JSON.stringify(b.messages.at(-1))) ? taking : { text: ['Yes?'] })
+const both = () => state().messageTaken === true && state().messageAbout === 'a tank install quote'
+world()
+{
+  const memo = await begin()
+  answer = quoteFirst
+  // "They spoke" for the second turn is being written while the whole first turn is saved
+  const held = overlap(s => s.callerSpoke && !s.n, () => send({ event: 'prompt', said: Q, memo, n: 1 }))
+  await send({ event: 'prompt', said: 'hello?', memo, n: 2 })
+  ok(held() && both(), 'noting that the caller spoke doesn’t undo the reply saved meanwhile', { held: held(), ...state() })
+}
+world()
+{
+  const memo = await begin()
+  answer = quoteFirst
+  const held = overlap(s => s.n === 2, () => send({ event: 'prompt', said: Q, memo, n: 1 }))
+  const r = await send({ event: 'prompt', said: 'hello?', memo, cut: [{ said: Q, heard: '' }], n: 2 })
+  ok(held() && both() && state().n === 2 && state().turns.map(t => t.text).join('|') === `${Q}|hello?|Yes?`, 'the newer reply is saved on top of the older one', state())
+  ok(openIt(r.done.memo).messageTaken === true, 'and the next reply knows the message was taken')
+  ok(notes().length === 1 && /Yes\?/.test(notes()[0].content) && notes()[0].metadata.message_taken === true, 'as does the transcript', notes())
+}
+world()
+{
+  const memo = await begin()
+  answer = quoteFirst
+  const held = overlap(s => s.n === 1, () => send({ event: 'prompt', said: 'hello?', memo, cut: [{ said: Q, heard: '' }], n: 2 }))
+  await send({ event: 'prompt', said: Q, memo, n: 1 })
+  ok(held() && both() && state().n === 2 && state().turns.at(-1).text === 'Yes?', 'an older reply saved late adds what it did, and changes nothing else', state())
+  ok(notes().length === 1 && /Yes\?/.test(notes()[0].content), 'with the newer transcript kept', notes().map(n => n.content))
+}
+world()
+{
+  const memo = await begin()
+  answer = quoteFirst
+  const held = overlap(s => s.ended, () => send({ event: 'prompt', said: Q, memo, n: 1 }))
+  await send({ event: 'closed' })
+  ok(held() && both() && state().ended === true && state().turns.length === 2, 'hanging up while a reply is being saved keeps that reply', state())
+}
+world()
+{
+  // The caller speaks while the greeting's details are still being saved
+  const held = overlap(s => s.contextReady && !s.n, () => send({ event: 'prompt', said: 'Hi', n: 1 }))
+  const s = await send({ event: 'start' }); await s.settle()
+  ok(held() && s.memo === null && state().contextReady === true && state().turns.length === 2 && state().callerSpoke === true, 'speaking over the greeting isn’t lost either', { memo: s.memo, ...state() })
 }
 
 console.log('The row changes while the AI is talking')

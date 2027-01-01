@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse, after } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
-import { phoneTurn, saveCallState, relaySecretOk, loadPhoneContext, aiCallMissed, missedIfCallerSilent, noteCallerSpoke, callerNeverSpoke, setupOf, readAhead, keepDone, TROUBLE_SAY, type PhoneCallState } from '@/lib/phone-agent'
+import { phoneTurn, saveCallState, relaySecretOk, loadPhoneContext, aiCallMissed, missedIfCallerSilent, noteCallerSpoke, changeCallState, callerNeverSpoke, setupOf, readAhead, keepDone, TROUBLE_SAY, type PhoneCallState } from '@/lib/phone-agent'
 import { sealCall, openCall } from '@/lib/phone-memo'
 import { refreshPhoneCatalog } from '@/lib/phone-catalog'
 
@@ -11,6 +11,23 @@ function markHeard(state: PhoneCallState, words: unknown) {
   const heard = String(words || '').trim()
   const last = state.turns[state.turns.length - 1]
   if (last?.who === 'agent') last.text = heard ? `${heard} —` : '(interrupted)'
+}
+
+/**
+ * Save the call on top of the row as it is now. `onto` gets the newest saved
+ * state and returns what to save, or null to leave it; it's run again when
+ * another save got in between, so neither is lost. Returns what was saved.
+ */
+async function saveOnto(db: any, call: CallRow, end: boolean, onto: (saved: PhoneCallState) => PhoneCallState | null): Promise<PhoneCallState | null> {
+  for (let attempt = 0; ; attempt++) {
+    const { data: now } = await db.from('calls').select('answered_at, conversation_id, contact_id, routing_state').eq('id', call.id).maybeSingle()
+    if (now) Object.assign(call, now)
+    const saved: PhoneCallState = call.routing_state.phone_agent
+    const rev = saved.rev ?? null
+    const next = onto(saved)
+    if (!next) return null
+    if (await saveCallState(db, call, next, end, attempt < 4 ? rev : undefined)) return next
+  }
 }
 
 const CALL_COLS = 'id, company_id, conversation_id, contact_id, from_number, to_number, caller_name, answered_at, routing_state'
@@ -64,20 +81,19 @@ export async function POST(req: NextRequest) {
     if (!state.contextReady) {
       await loadPhoneContext(db, state, loadArgs)
       if (state.companyName != null) readAhead({ companyId: call.company_id, companyName: state.companyName, from: call.from_number, callerName: call.caller_name, state })
-      // Merge into the row as it is now, in case the caller already spoke.
-      const { data: fresh } = await db.from('calls').select('routing_state').eq('id', call.id).maybeSingle()
-      const now: PhoneCallState | null = fresh?.routing_state?.phone_agent || null
-      if (now && !now.contextReady) {
-        const merged: PhoneCallState = {
+      // Merged into the row as it is now, in case the caller already spoke.
+      let merged: PhoneCallState | null = null
+      const routing_state = await changeCallState(db, call.id, now => {
+        merged = now.contextReady ? null : {
           ...now, contextText: state.contextText, timezone: state.timezone, verified: state.verified,
           facts: [...(state.facts || []), ...(now.facts || []).filter(f => !(state.facts || []).some(g => g.tool === f.tool && g.asked === f.asked))],
           contextReady: true,
         }
-        const routing_state = { ...(fresh?.routing_state || {}), phone_agent: merged }
-        const { error } = await db.from('calls').update({ routing_state }).eq('id', call.id)
-        // Only before the caller has spoken: after that, a turn's own memo is newer.
-        if (!error && !merged.callerSpoke && !merged.turns.length) memo = sealCall({ ...call, routing_state })
-      }
+        return merged
+      }).catch(() => null)
+      // Only before the caller has spoken: after that, a turn's own memo is newer.
+      const saved: PhoneCallState | undefined = routing_state?.phone_agent
+      if (merged && saved && !saved.callerSpoke && !saved.turns.length) memo = sealCall({ ...call, routing_state })
     }
     // The caller's first words may be moments away: the product names carry on alone.
     after(() => catalog.catch(() => {}))
@@ -87,13 +103,12 @@ export async function POST(req: NextRequest) {
   if (event === 'interrupt') {
     // Keep what the caller actually heard, so the transcript and the AI's
     // memory of the call match reality.
-    markHeard(state, body.heard)
-    await saveCallState(db, call, state, false)
+    await saveOnto(db, call, false, saved => { markHeard(saved, body.heard); return saved })
     return NextResponse.json({ ok: true })
   }
   if (event === 'closed') {
-    await saveCallState(db, call, state, true)
-    if (callerNeverSpoke(state) && setupOf(state).reason !== 'test') missedIfCallerSilent(db, call, 'caller hung up without saying anything')
+    const state = await saveOnto(db, call, true, saved => saved)
+    if (state && callerNeverSpoke(state) && setupOf(state).reason !== 'test') missedIfCallerSilent(db, call, 'caller hung up without saying anything')
     return NextResponse.json({ ok: true })
   }
   if (event !== 'prompt') return NextResponse.json({ error: 'Unknown event' }, { status: 400 })
@@ -115,7 +130,7 @@ export async function POST(req: NextRequest) {
   const n = Number(body.n) || 0   // the caller's turns, counted by the voice server
   // Noted straight away, so a hang-up while this reply is worked out isn't
   // taken for a caller who never said a word.
-  const spoke = noteCallerSpoke(db, call, state, !!held)
+  const spoke = noteCallerSpoke(db, call, state)
   const base = (process.env.NEXT_PUBLIC_SITE_URL || new URL(req.url).origin).replace(/\/$/, '')
   // Normally loaded by "start" while the greeting played; if not, now.
   const [companyName] = await Promise.all([
@@ -142,23 +157,24 @@ export async function POST(req: NextRequest) {
         await spoke
         // The save goes onto the row as it is now: a held call may have changed
         // since (marked missed, a routing note). If the caller cut this reply
-        // off and a later one is already saved, that one stands.
-        if (n) {
-          const { data: now } = await db.from('calls').select('answered_at, conversation_id, contact_id, routing_state').eq('id', call.id).maybeSingle()
-          const saved: PhoneCallState | null = now?.routing_state?.phone_agent || null
-          if (saved && (saved.n || 0) > n) {
+        // off and a later one is already saved, that one stands, with what
+        // this one did (a message taken, a text sent) added to it.
+        const mine = await saveOnto(db, call, r.end, saved => {
+          if (n && (saved.n || 0) > n) return null
+          keepDone(state, saved)
+          state.transcriptMessageId ||= saved.transcriptMessageId
+          if (n) state.n = n
+          return state
+        })
+        if (!mine) {
+          await changeCallState(db, call.id, saved => {
             const kept = { ...saved }
             keepDone(kept, state)
-            if (JSON.stringify(kept) !== JSON.stringify(saved)) await db.from('calls').update({ routing_state: { ...now!.routing_state, phone_agent: kept } }).eq('id', call.id)
-            send({ t: 'done', end: r.end })
-            return
-          }
-          if (now) Object.assign(call, now)
-          keepDone(state, saved)
-          state.transcriptMessageId ||= saved?.transcriptMessageId
-          state.n = n
+            return JSON.stringify(kept) === JSON.stringify(saved) ? null : kept
+          }).catch(e => console.error('[phone agent relay] late save failed', e?.message || e))
+          send({ t: 'done', end: r.end })
+          return
         }
-        await saveCallState(db, call, state, r.end)
         send({ t: 'done', end: r.end, ...(r.end ? {} : { memo: sealCall(call) }) })
       } catch (e: any) {
         console.error('[phone agent relay] turn failed', e?.message || e)
