@@ -24,7 +24,7 @@ type Option = { id: string; label: string }
 type Data = {
   enabled: boolean; testNumbers: string[]; voice: string; stt: string; mode: PhoneMode; alsoNoAnswer: boolean; onDecline: boolean; greeting: string
   skills: PhoneSkills; neverDiscuss: string[]; tasks: { assigneeId: string | null; urgentPriority: 'high' | 'normal'; dueHours: number | null }
-  voices: Option[]; sttOptions: Option[]; maxTestNumbers: number; supported: boolean; realtime: boolean; productNames: number
+  voices: Option[]; sttOptions: Option[]; maxTestNumbers: number; supported: boolean; realtime: boolean; realtimeUp?: boolean; productNames: number
   companyName: string; ringSeconds: number; voicemailEnabled: boolean; paused: boolean; bookable: boolean; hoursKnown: boolean
   team: { id: string; name: string }[]
 }
@@ -203,8 +203,10 @@ export default function AiReceptionistCard({ companyId }: { companyId: string })
                     : 'Your product names load when you save (from your connected store), so the AI can hear and find them.'}
               </p>
             ) : null}
-            <p className={`arc-rt${d.realtime ? ' on' : ''}`}><i aria-hidden />
-              {d.realtime
+            <p className={`arc-rt${!d.realtime ? '' : d.realtimeUp === false ? ' down' : ' on'}`}><i aria-hidden />
+              {d.realtime && d.realtimeUp === false
+                ? 'Real-time isn’t working right now: its voice server isn’t answering. The AI still takes calls, with a few seconds before each reply.'
+                : d.realtime
                 ? 'Real-time is on. Replies start speaking as they’re written, and callers can talk over the AI.'
                 : 'Real-time is off. Replies take a few seconds each. Real-time needs the voice relay server set up (see voice-server/README.md).'}
             </p>
@@ -227,4 +229,7 @@ const ARC_CSS = `
 .arc-rt.on{color:#15803d}
 .arc-rt.on i{background:#22c55e;box-shadow:0 0 0 3px color-mix(in srgb,#22c55e 22%,transparent)}
 [data-theme="dark"] .arc-rt.on{color:#4ade80}
+.arc-rt.down{color:#b45309}
+.arc-rt.down i{background:#f59e0b;box-shadow:0 0 0 3px color-mix(in srgb,#f59e0b 22%,transparent)}
+[data-theme="dark"] .arc-rt.down{color:#fbbf24}
 `

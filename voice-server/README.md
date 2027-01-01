@@ -28,9 +28,14 @@ Any host that runs a Docker container and gives it a public HTTPS address works
 the same way (Fly.io, Render's paid plans, a VPS). Avoid hosts that put idle
 services to sleep — the first call would wait for it to wake.
 
-If the relay is down, Twilio can't connect: callers hear an apology and go to
-voicemail. Removing `VOICE_RELAY_URL` from Vercel switches the agent back to
-the slower turn-by-turn mode.
+Colvy checks the relay is answering before it hands a call over. If it isn't,
+the AI takes the call turn by turn (slower), and the AI receptionist card says
+so. It goes back to real-time by itself once the relay is running again. Without
+that check, Twilio would end the call with "an application error" (64102).
+Railway stops the service when its trial or plan runs out, so keep one active.
+
+Removing `VOICE_RELAY_URL` from Vercel switches the agent back to the slower
+turn-by-turn mode.
 
 ## Local check
 

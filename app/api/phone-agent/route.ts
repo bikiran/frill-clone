@@ -1,8 +1,9 @@
 import { requireCompanyAccess, isStaffRow } from '@/lib/company-access'
 import { NextRequest, NextResponse, after } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
-import { getPhoneAgent, setPhoneAgent, cleanPhoneAgent, PHONE_VOICES, PHONE_STT, MAX_TEST_NUMBERS, relayConfigured, phoneBookable, businessClosedNow, answersRealCallers, ensureStatusCallbacks } from '@/lib/phone-agent'
+import { getPhoneAgent, setPhoneAgent, cleanPhoneAgent, PHONE_VOICES, PHONE_STT, MAX_TEST_NUMBERS, phoneBookable, businessClosedNow, answersRealCallers, ensureStatusCallbacks } from '@/lib/phone-agent'
 import { MAX_GREETING } from '@/lib/phone-receptionist'
+import { relayConfigured, relayUp } from '@/lib/voice-relay'
 import { getPhoneCatalog, refreshPhoneCatalog } from '@/lib/phone-catalog'
 import { agentsPaused } from '@/lib/agent/pilot'
 import { resolveAgentName } from '@/lib/agent-name'
@@ -51,11 +52,12 @@ export async function GET(req: NextRequest) {
   if (!companyId) return NextResponse.json({ error: 'companyId required' }, { status: 400 })
   const db = admin()
   if (!(await requireCompanyAccess(req, db, companyId)).ok) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
-  const [settings, co, catalog, paused, bookable, closedNow, ids, { data: integ }] = await Promise.all([
+  const [settings, co, catalog, paused, bookable, closedNow, ids, { data: integ }, realtimeUp] = await Promise.all([
     getPhoneAgent(db, companyId), company(db, companyId), getPhoneCatalog(db, companyId), agentsPaused(db, companyId),
     phoneBookable(db, companyId), businessClosedNow(db, companyId),
     teamIds(db, companyId).catch(() => null),
     db.from('twilio_integrations').select('ring_seconds, voicemail_enabled').eq('company_id', companyId).maybeSingle(),
+    relayUp(),
   ])
   const team = ids
     ? (await Promise.all(ids.slice(0, 60).map(async id => ({ id, name: await resolveAgentName(db, id, companyId) }))))
@@ -67,7 +69,7 @@ export async function GET(req: NextRequest) {
   const tasks = ids && settings.tasks.assigneeId && !ids.includes(settings.tasks.assigneeId)
     ? { ...settings.tasks, assigneeId: null, assigneeName: null } : settings.tasks
   return NextResponse.json({
-    ...settings, tasks, voices: PHONE_VOICES, sttOptions: PHONE_STT, maxTestNumbers: MAX_TEST_NUMBERS, supported: co.provider === 'twilio', realtime: relayConfigured(),
+    ...settings, tasks, voices: PHONE_VOICES, sttOptions: PHONE_STT, maxTestNumbers: MAX_TEST_NUMBERS, supported: co.provider === 'twilio', realtime: relayConfigured(), realtimeUp,
     companyName: co.name,
     productNames: catalog?.names?.length || 0,
     // For the card's summary and hints.

@@ -30,6 +30,7 @@ import { setCallPreview } from '@/lib/call-card'
 import { queueMissedCallText } from '@/lib/missed-call-text'
 import { googleTokenUsable } from '@/lib/google-business'
 import { platformTwilio, numberStatusCallbackUrl } from '@/lib/twilio-platform'
+import { relayConfigured, relayUp } from '@/lib/voice-relay'
 import { emitCallEvent } from '@/lib/integration-hooks'
 import {
   cleanReceptionist, receptionistLimits, defaultCallSetup, phoneToolNames, callGreeting, greetingSaysAi, phoneTail,
@@ -311,11 +312,15 @@ export async function loadPhoneContext(db: any, state: PhoneCallState, args: { c
   state.contextReady = true
 }
 
+const CONTEXT_WAIT_MS = 5000
+
 /** Turn-by-turn calls: everything up front. */
 export async function startPhoneCall(db: any, args: { companyId: string; companyName: string; conversationId: string | null; contactId: string | null; from: string; setup?: PhoneCallSetup; greeting?: string; catalog?: PhoneCatalog | null }): Promise<PhoneCallState> {
   const catalog = args.catalog !== undefined ? args.catalog : await getPhoneCatalog(db, args.companyId)
   const state = newPhoneCall(args.companyName, catalog, { setup: args.setup, greeting: args.greeting })
-  await loadPhoneContext(db, state, args)
+  // Twilio gives up on an answer that takes 15 seconds. What isn't read by then
+  // is read on the caller's first turn.
+  await Promise.race([loadPhoneContext(db, state, args), new Promise(r => setTimeout(r, CONTEXT_WAIT_MS))])
   return state
 }
 
@@ -1031,12 +1036,8 @@ export function phoneVoicemailTwiml(voice: string, greeting: string, recordingCa
 // caller says to /api/phone-agent/relay and streams the reply back word by
 // word, so the caller hears the first words while the rest is still being
 // written. Turned on by VOICE_RELAY_URL + VOICE_RELAY_SECRET; without them
-// calls use the turn-by-turn mode above.
-
-
-export function relayConfigured(): boolean {
-  return !!(process.env.VOICE_RELAY_URL && process.env.VOICE_RELAY_SECRET)
-}
+// calls use the turn-by-turn mode above, as they do while the relay isn't
+// answering (lib/voice-relay).
 
 /** A short-lived pass for one call, checked by the relay before it talks to anyone. */
 export function relaySignature(callRowId: string, companyId: string, exp: number, secret = process.env.VOICE_RELAY_SECRET || ''): string {
@@ -1093,8 +1094,8 @@ export function phoneRelayTwiml(p: { relayUrl: string; doneUrl: string; voice: s
 /**
  * The AI answers this call now: set up the call's state (greeting, skills and
  * rules for `reason`), mark the call row as answered by the AI, and return the
- * TwiML that connects the caller — real-time when the relay server is set up,
- * otherwise turn by turn. Used when a call comes in (test numbers, out of
+ * TwiML that connects the caller — real-time when the relay server is set up
+ * and answering, otherwise turn by turn. Used when a call comes in (test numbers, out of
  * hours, always) and where voicemail would have started (nobody answered).
  */
 export async function answerWithAgent(db: Db, p: {
@@ -1107,7 +1108,8 @@ export async function answerWithAgent(db: Db, p: {
   causeDetail?: string
 }): Promise<string> {
   const setup = callSetupFor(p.agent, p.reason, p.bookable)
-  const realtime = relayConfigured()
+  const realtime = await relayUp()
+  const serverDown = !realtime && relayConfigured()
   // Real-time calls answer at once; what the agent needs to know loads while
   // the greeting plays (the relay's "start"). Turn-by-turn calls load it now.
   const state = realtime
@@ -1117,7 +1119,7 @@ export async function answerWithAgent(db: Db, p: {
   const now = new Date().toISOString()
   await db.from('calls').update({
     status: 'completed', answered_at: now, ended_at: now, agent_name: 'AI phone agent',
-    cause: `phone_agent: answered (${REASON_NOTE[p.reason]})${p.causeDetail ? ` ${p.causeDetail}` : ''}`,
+    cause: `phone_agent: answered (${REASON_NOTE[p.reason]})${serverDown ? ' turn by turn, the real-time voice server isn’t answering' : ''}${p.causeDetail ? ` ${p.causeDetail}` : ''}`,
     routing_state: { ...(p.routing || {}), phone_agent: state, phone_voice: p.agent.voice },
   }).eq('id', p.callRowId)
   if (realtime) {

@@ -1,7 +1,7 @@
 import { twilioSignatureOk, twilioSignedFor } from '@/lib/twilio-signature'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
-import { phoneTurn, saveCallState, phoneListenTwiml, phoneGoodbyeTwiml, phoneVoicemailTwiml, aiCallMissed, noteCallerSpoke, callerNeverSpoke, setupOf, NO_VOICEMAIL_SAY, TROUBLE_SAY, type PhoneCallState } from '@/lib/phone-agent'
+import { phoneTurn, loadPhoneContext, saveCallState, phoneListenTwiml, phoneGoodbyeTwiml, phoneVoicemailTwiml, aiCallMissed, noteCallerSpoke, callerNeverSpoke, setupOf, NO_VOICEMAIL_SAY, TROUBLE_SAY, type PhoneCallState } from '@/lib/phone-agent'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -81,6 +81,8 @@ export async function POST(req: NextRequest) {
   const spoke = noteCallerSpoke(db, call, state)
 
   try {
+    // Normally read before the greeting; if that took too long, now.
+    await loadPhoneContext(db, state, { companyId, conversationId: call.conversation_id, contactId: call.contact_id, from: call.from_number }).catch(() => {})
     const r = await phoneTurn(db, {
       companyId, companyName, siteOrigin: base, conversationId: call.conversation_id, contactId: call.contact_id,
       from: call.from_number, to: call.to_number, callerName: call.caller_name, state, said,
