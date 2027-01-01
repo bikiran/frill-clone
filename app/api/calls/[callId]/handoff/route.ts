@@ -1,6 +1,7 @@
 import { isStaffMember } from '@/lib/company-access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { sendExpoPush } from '@/lib/expo-push'
 import { newHandoffToken, HANDOFF_TTL_MS, logHandoff } from '@/lib/call-handoff'
 
 export const dynamic = 'force-dynamic'
@@ -148,11 +149,7 @@ async function pushTakeover(db: any, companyId: string, userId: string, call: an
     channelId: 'calls',
   }))
 
-  await fetch('https://exp.host/--/api/v2/push/send', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(messages),
-  })
+  await sendExpoPush(db, messages)
 }
 
 // Is this user a member (or owner) of the company?
