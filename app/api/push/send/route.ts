@@ -2,6 +2,7 @@ import { memberOr403 } from '@/lib/company-access'
 import { NextRequest, NextResponse } from 'next/server'
 import { featuresForPush, filterUsersByFeature } from '@/lib/feature-access'
 import { createClient } from '@supabase/supabase-js'
+import { sendExpoPush } from '@/lib/expo-push'
 
 function admin() {
   return createClient(
@@ -142,46 +143,18 @@ export async function POST(req: NextRequest) {
 
     if (messages.length === 0) return NextResponse.json({ ok: true, sent: 0 })
 
-    // Expo accepts up to 100 messages per request
-    const res = await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify(messages),
-    })
-    const result = await res.json().catch(() => ({}))
-
-    // What Expo actually said. This used to report success as soon as the
-    // request was accepted, counting messages SUBMITTED, and threw away every
-    // per-message error except DeviceNotRegistered.
-    //
-    // That hides the failure that looks exactly like "notifications stopped
-    // working": if the push credentials on the Expo project lapse, every
-    // message comes back InvalidCredentials or MismatchSenderId while calls,
-    // which go straight to Firebase with their own credentials, keep arriving.
-    // From the outside the app looks half-broken and nothing anywhere says why.
-    const failures: Record<string, number> = {}
-    try {
-      const data = result?.data
-      if (Array.isArray(data)) {
-        const dead: string[] = []
-        data.forEach((r: any, i: number) => {
-          if (r?.status !== 'error') return
-          const code = String(r?.details?.error || r?.message || 'unknown')
-          failures[code] = (failures[code] || 0) + 1
-          if (code === 'DeviceNotRegistered') dead.push(messages[i].to)
-        })
-        if (dead.length) await db.from('push_tokens').delete().in('expo_token', dead)
-      } else if (result?.errors || !res.ok) {
-        failures[`http ${res.status}`] = messages.length
-      }
-    } catch {}
-
+    // What Expo actually said, counted by its reason. If the push credentials
+    // on the Expo project lapse, every message comes back InvalidCredentials or
+    // MismatchSenderId while calls, which go straight to Firebase with their
+    // own credentials, keep arriving: from the outside the app looks
+    // half-broken, so the log has to say why.
+    const { sent, failures } = await sendExpoPush(db, messages)
     const failed = Object.values(failures).reduce((a, b) => a + b, 0)
     if (failed) console.error('[push] Expo rejected messages', { companyId, failed, failures })
 
     return NextResponse.json({
       ok: true,
-      sent: messages.length - failed,
+      sent,
       submitted: messages.length,
       ...(failed ? { failed, failures } : {}),
     })
