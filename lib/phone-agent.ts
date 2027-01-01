@@ -257,6 +257,7 @@ export type PhoneCallState = {
   knownProducts?: string[] // some of what the business sells, to work out misheard names
   textsSent?: number       // texts sent to the caller this call (capped)
   n?: number               // which of the caller's turns this was saved by (real-time calls), so an older one can't overwrite it
+  rev?: number             // goes up with every save, so two at once can't overwrite each other (atRev)
   bookingLinks?: number    // of those, booking links (the Command Centre counts them)
   setup?: PhoneCallSetup   // why the AI answered, its skills and rules (missing on older calls: the test-stage defaults)
 }
@@ -890,6 +891,37 @@ export function transcriptText(state: PhoneCallState): string {
 // Why the AI took the call, as the transcript and the call log say it.
 const REASON_NOTE: Record<AnswerReason, string> = { test: 'test', after_hours: 'out of hours', no_answer: 'nobody answered', always: 'answers every call', declined: 'a team member declined' }
 
+/**
+ * Only if the call's state is still the one that was read (its `rev`): a save
+ * that finds someone else's in between touches nothing, and is done again on
+ * top of theirs.
+ */
+function atRev(q: any, rev: number | null | undefined): any {
+  const col = 'routing_state->phone_agent->>rev'
+  return rev === undefined ? q : rev === null ? q.is(col, null) : q.eq(col, String(rev))
+}
+
+/**
+ * Change a call's state on top of what's saved now. `change` gets the saved
+ * row and returns the new state, or null to leave it; it may run again when
+ * another save got in first. Returns the row's routing_state as it ended up.
+ */
+export async function changeCallState(db: any, callId: string, change: (saved: PhoneCallState, row: any) => PhoneCallState | null): Promise<any | null> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const { data: row } = await db.from('calls').select('routing_state').eq('id', callId).maybeSingle()
+    const saved: PhoneCallState | null = row?.routing_state?.phone_agent || null
+    if (!saved) return null
+    const rev = saved.rev ?? null
+    const next = change(structuredClone(saved), row)
+    if (!next) return row.routing_state
+    const routing_state = { ...row.routing_state, phone_agent: { ...next, rev: (rev || 0) + 1 } }
+    const { data: done, error } = await atRev(db.from('calls').update({ routing_state }).eq('id', callId), rev).select('id')
+    if (error) throw error
+    if (done?.length) return routing_state
+  }
+  return null
+}
+
 /** What was done on a call stays done: carried into `state` from another save of the same call. */
 export function keepDone(state: PhoneCallState, other: PhoneCallState | null): void {
   if (!other) return
@@ -908,11 +940,30 @@ export function noteIdOf(callId: string): string {
  * Save the call as it stands: the state on the call row, and the transcript as
  * one internal note in the caller's conversation (created the first time,
  * updated after). Called after every turn, so a caller hanging up mid-call
- * still leaves the full record.
+ * still leaves the full record. With `expect` (the `rev` that was read, null
+ * for none), false when another save got in since: read the call again and
+ * save on top of that.
  */
-export async function saveCallState(db: any, call: { id: string; company_id: string; conversation_id: string | null; answered_at: string | null; routing_state: any }, state: PhoneCallState, end: boolean) {
+export async function saveCallState(db: any, call: { id: string; company_id: string; conversation_id: string | null; answered_at: string | null; routing_state: any }, state: PhoneCallState, end: boolean, expect?: number | null): Promise<boolean> {
   const now = new Date()
   const dur = call.answered_at ? Math.max(1, Math.round((now.getTime() - new Date(call.answered_at).getTime()) / 1000)) : null
+  if (end) state.ended = true
+  state.rev = (expect === undefined ? state.rev || 0 : expect || 0) + 1
+  const routing_state = { ...(call.routing_state || {}), phone_agent: state }
+  // The call's end and length, and the "answered" preview, only while it's
+  // still answered: once it's marked missed (aiCallMissed clears answered_at),
+  // perhaps by another request a moment ago, it keeps reading as missed.
+  const { data: live } = call.answered_at
+    ? await atRev(db.from('calls').update({ routing_state, ended_at: now.toISOString(), ...(dur ? { duration_seconds: dur } : {}) })
+      .eq('id', call.id).not('answered_at', 'is', null), expect).select('id')
+    : { data: null }
+  if (!live?.length) {
+    const { data: kept, error } = await atRev(db.from('calls').update({ routing_state }).eq('id', call.id), expect).select('id')
+    if (!error && !kept?.length && expect !== undefined) return false
+  }
+  call.routing_state = routing_state
+
+  // The transcript, once the save is in: one that lost out to another leaves it alone.
   if (call.conversation_id) {
     try {
       const content = transcriptText(state)
@@ -940,22 +991,12 @@ export async function saveCallState(db: any, call: { id: string; company_id: str
       }
     } catch (e: any) { console.error('[phone agent] transcript save failed', e?.message || e) }
   }
-  if (end) state.ended = true
-  const routing_state = { ...(call.routing_state || {}), phone_agent: state }
-  call.routing_state = routing_state
-  // The call's end and length, and the "answered" preview, only while it's
-  // still answered: once it's marked missed (aiCallMissed clears answered_at),
-  // perhaps by another request a moment ago, it keeps reading as missed.
-  const { data: live } = call.answered_at
-    ? await db.from('calls').update({ routing_state, ended_at: now.toISOString(), ...(dur ? { duration_seconds: dur } : {}) })
-      .eq('id', call.id).not('answered_at', 'is', null).select('id')
-    : { data: null }
-  if (!live?.length) { await db.from('calls').update({ routing_state }).eq('id', call.id); return }
-  if (call.conversation_id) {
+  if (live?.length && call.conversation_id) {
     try {
       await db.from('conversations').update({ last_message: '📞 Answered by the AI phone agent', last_message_at: now.toISOString() }).eq('id', call.conversation_id)
     } catch (e) { console.error('[phone agent] preview save failed', e instanceof Error ? e.message : e) }
   }
+  return true
 }
 
 /** The caller never said a word to the AI (hung up on the greeting, or stayed silent) and no message was taken. */
@@ -967,23 +1008,12 @@ export function callerNeverSpoke(state: PhoneCallState): boolean {
  * The caller's first words have come in. Noted on the call row at once,
  * alongside working out the reply (so it adds no wait), so that a hang-up
  * before the reply is saved isn't taken for a caller who never said a word.
- * Await it before the turn's own save, so it can't land after that. With
- * `held` (the call came from the voice server's memo, not the database), it
- * goes onto the row as it is now.
+ * Await it before the turn's own save, so it can't land after that.
  */
-export function noteCallerSpoke(db: Db, call: { id: string; routing_state: Record<string, unknown> | null }, state: PhoneCallState, held = false): Promise<void> {
+export function noteCallerSpoke(db: Db, call: { id: string }, state: PhoneCallState): Promise<void> {
   if (!callerNeverSpoke(state)) return Promise.resolve()
   state.callerSpoke = true
-  const mine = { ...(call.routing_state || {}), phone_agent: JSON.parse(JSON.stringify(state)) }
-  const note = async () => {
-    let routing_state: Record<string, unknown> = mine
-    if (held) {
-      const { data } = await db.from('calls').select('routing_state').eq('id', call.id).maybeSingle()
-      if (data?.routing_state?.phone_agent) routing_state = { ...data.routing_state, phone_agent: { ...data.routing_state.phone_agent, callerSpoke: true } }
-    }
-    await db.from('calls').update({ routing_state }).eq('id', call.id)
-  }
-  const p = note().catch(() => {})
+  const p = changeCallState(db, call.id, saved => (callerNeverSpoke(saved) ? { ...saved, callerSpoke: true } : null)).then(() => {}, () => {})
   try { after(() => p) } catch { /* outside a request: it simply runs */ }
   return p
 }
