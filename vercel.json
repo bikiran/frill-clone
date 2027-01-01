@@ -1,4 +1,8 @@
 {
+  "regions": ["sin1"],
+  "functions": {
+    "app/api/phone-agent/relay/route.ts": { "regions": ["iad1"] }
+  },
   "crons": [
     {
       "path": "/api/cron/email-sync",
