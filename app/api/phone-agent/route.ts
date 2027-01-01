@@ -77,7 +77,7 @@ export async function GET(req: NextRequest) {
 }
 
 // Fields the card can send; any left out keep their saved value.
-const FIELDS = ['enabled', 'testNumbers', 'voice', 'stt', 'mode', 'alsoNoAnswer', 'greeting', 'skills', 'neverDiscuss', 'tasks'] as const
+const FIELDS = ['enabled', 'testNumbers', 'voice', 'stt', 'mode', 'alsoNoAnswer', 'onDecline', 'greeting', 'skills', 'neverDiscuss', 'tasks'] as const
 
 export async function PATCH(req: NextRequest) {
   try {

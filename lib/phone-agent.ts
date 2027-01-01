@@ -863,7 +863,7 @@ export function transcriptText(state: PhoneCallState): string {
 }
 
 // Why the AI took the call, as the transcript and the call log say it.
-const REASON_NOTE: Record<AnswerReason, string> = { test: 'test', after_hours: 'out of hours', no_answer: 'nobody answered', always: 'answers every call' }
+const REASON_NOTE: Record<AnswerReason, string> = { test: 'test', after_hours: 'out of hours', no_answer: 'nobody answered', always: 'answers every call', declined: 'a team member declined' }
 
 /**
  * Save the call as it stands: the state on the call row, and the transcript as

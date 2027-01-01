@@ -8,7 +8,8 @@ import { resolveAgentName } from '@/lib/agent-name'
 import { emitCallEvent } from '@/lib/integration-hooks'
 import { alertCall } from '@/lib/call-alerts'
 import { getPhoneAgent, answerWithAgent, phoneBookable } from '@/lib/phone-agent'
-import { aiAnswerDecision } from '@/lib/phone-receptionist'
+import { aiAnswerDecision, answersDeclined } from '@/lib/phone-receptionist'
+import { declinedNote } from '@/lib/declined-call'
 import { agentsPaused } from '@/lib/agent/pilot'
 import { getPhoneCatalog } from '@/lib/phone-catalog'
 import { queueMissedCallText } from '@/lib/missed-call-text'
@@ -211,14 +212,37 @@ export async function POST(req: NextRequest) {
 
     // Nobody picked up (rang out, declined or unreachable) and the caller is
     // still on the line: this is where voicemail starts. The AI receptionist
-    // takes the call instead when the owner chose "when nobody answers". Any
-    // other outcome, or anything going wrong here, goes to voicemail as before.
+    // takes the call instead when the owner chose "when nobody answers", or
+    // "answer declined calls" and someone declined it. Any other outcome, or
+    // anything going wrong here, goes to voicemail as before.
     const callerStatus = (get('CallStatus') || '').toLowerCase()
     const callerOnLine = !['completed', 'canceled', 'busy', 'failed', 'no-answer'].includes(callerStatus)
 
+    // Someone pressed Decline, and the owner has declined calls go to the AI:
+    // it takes the call now, before any later step of a ring order. Their note
+    // can be a moment behind the end of the ring, so it's waited for, unless
+    // the AI takes this call either way (or an outside phone was ringing,
+    // which has no Decline of ours).
+    let declinedBy: string | null = null
+    if (callRowId && companyId && callerOnLine && !nobody && ['no-answer', 'busy', 'failed', 'canceled'].includes(dialStatus)) {
+      try {
+        const agent = await getPhoneAgent(db, companyId)
+        if (answersDeclined(agent)) {
+          const eitherWay = !route && !!aiAnswerDecision(agent, { from: '', moment: 'no_answer' })
+          const note = await declinedNote(db, callRowId, eitherWay || forwarded ? 0 : 2000)
+          if (note) {
+            declinedBy = note.name
+            ringOutcome = `declined by ${note.name}, ${ringOutcome}`
+            // The other phones were stopped, which Twilio calls "canceled".
+            if (dialStatus === 'canceled') dialStatus = 'no-answer'
+          }
+        }
+      } catch (e) { console.error('[twilio inbound-status] declined check failed — carrying on as normal', e instanceof Error ? e.message : e) }
+    }
+
     // A step of a ring order / forward / menu choice wasn't answered: ring the
     // next step that has someone to ring. Nothing left → the fallback below.
-    if (route && !nobody && Number.isFinite(stepIndex) && callRowId && companyId && callerOnLine && ['no-answer', 'busy', 'failed'].includes(dialStatus)) {
+    if (!declinedBy && route && !nobody && Number.isFinite(stepIndex) && callRowId && companyId && callerOnLine && ['no-answer', 'busy', 'failed'].includes(dialStatus)) {
       try {
         const call = await readCallRow(db, callRowId)
         const routing = call && call.company_id === companyId ? await getCallRouting(db, companyId, call.to_number || '') : null
@@ -254,7 +278,7 @@ export async function POST(req: NextRequest) {
           const { data: call } = await db.from('calls').select('id, company_id, from_number, contact_id, conversation_id, routing_state').eq('id', callRowId).maybeSingle()
           if (call && call.company_id === companyId) {
             const paused = (await agentsPaused(db, companyId)).paused
-            const reason = aiAnswerDecision(agent, { from: call.from_number || '', moment: 'no_answer', paused })
+            const reason = aiAnswerDecision(agent, { from: call.from_number || '', moment: declinedBy ? 'declined' : 'no_answer', paused })
             if (reason) {
               const [{ data: co }, catalog, bookable] = await Promise.all([
                 db.from('companies').select('name').eq('id', companyId).maybeSingle(),

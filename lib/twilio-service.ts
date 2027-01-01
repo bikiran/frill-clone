@@ -156,6 +156,19 @@ export class TwilioService {
     return this.updateCall(callSid, { status: 'completed' })
   }
 
+  // Stop a leg that's still ringing. Twilio only cancels queued or ringing
+  // calls, so one that was answered in the same moment is never cut off.
+  async cancelCall(callSid: string): Promise<any> {
+    return this.updateCall(callSid, { status: 'canceled' })
+  }
+
+  // The legs of a <Dial> that are still ringing (the phones it's ringing now).
+  async getRingingChildCallSids(parentCallSid: string): Promise<string[]> {
+    const data = await this.req(`/Calls.json?ParentCallSid=${encodeURIComponent(parentCallSid)}&PageSize=50`, 'GET')
+    return ((data?.calls || []) as { sid?: string; status?: string }[])
+      .filter(c => c?.sid && ['queued', 'initiated', 'ringing'].includes(String(c.status || ''))).map(c => String(c.sid))
+  }
+
   // Place a server-originated call (e.g. click-to-dial without the browser SDK).
   // Pass `url` (Twilio fetches TwiML from it) or `twiml` (inline, no webhook).
   async createCall(params: { to: string; from: string; url?: string; twiml?: string; statusCallback?: string; statusEvents?: string[]; timeout?: number }): Promise<{ sid: string | null; raw: any }> {
