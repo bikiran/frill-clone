@@ -97,10 +97,31 @@ export function modelsForJob(job: AiJob) {
   return AI_MODELS.filter(m => !AI_JOBS[job].modern || m.modern)
 }
 
+const pick = (settings: AiSettings, job: AiJob): string => {
+  const picked = settings.models[job]
+  return picked && modelsForJob(job).some(m => m.id === picked) ? picked : AI_JOBS[job].default
+}
+
 /** The model for this job: the super admin's pick (if it can do the job), else the default. */
 export async function modelFor(job: AiJob, db?: any): Promise<string> {
-  const picked = (await getAiSettings(db)).models[job]
-  return picked && modelsForJob(job).some(m => m.id === picked) ? picked : AI_JOBS[job].default
+  return pick(await getAiSettings(db), job)
+}
+
+// How old a choice may be and still answer at once while it's read again.
+const STALE_OK_MS = 15 * 60_000
+
+/**
+ * modelFor for someone waiting on the line: a choice read in the last 15
+ * minutes answers straight away, and is read again alongside once it's over a
+ * minute old, so a change still reaches the next reply.
+ */
+export async function modelForNow(job: AiJob, db?: any): Promise<string> {
+  if (cache && Date.now() - cache.at < STALE_OK_MS) {
+    const now = pick(cache.value, job)
+    void getAiSettings(db).catch(() => {})
+    return now
+  }
+  return modelFor(job, db)
 }
 
 /** The job's model first, then fallbacks (for features that retry on another model). */

@@ -6,7 +6,8 @@
 // locally hosted model) means adding one class here.
 
 import Anthropic from '@anthropic-ai/sdk'
-import { modelFor, trackAi, type AiJob } from '@/lib/ai-models'
+import { after } from 'next/server'
+import { modelFor, modelForNow, trackAi, type AiJob } from '@/lib/ai-models'
 import { guardTools } from './tool-schema'
 
 export type NeutralBlock =
@@ -37,6 +38,8 @@ export type ModelResponse = {
   stop: 'end' | 'tool_use' | 'max_tokens' | 'refusal' | 'other'
   usage: { in: number; out: number }
   model: string
+  /** Streamed replies: where the time went, for the log. */
+  timing?: { startedMs: number | null; textMs: number | null; thought: boolean; cachedIn: number }
 }
 
 export interface ModelClient {
@@ -44,6 +47,14 @@ export interface ModelClient {
   generate(req: ModelRequest): Promise<ModelResponse>
   /** Like generate, but hands over the reply's text as it's written (the phone agent speaks it straight away). */
   generateStream?(req: ModelRequest, onText: (text: string) => void): Promise<ModelResponse>
+  /** Have the system prompt and tools read ahead of the first request, so that one starts sooner. Never throws. */
+  warm?(req: ModelRequest): Promise<void>
+}
+
+// Recording what a call used is a database write: nobody waits for it.
+function inBackground(work: Promise<unknown>) {
+  const p = work.catch(() => {})
+  try { after(() => p) } catch { /* outside a request (tests, scripts): it simply runs */ }
 }
 
 // ── Anthropic ────────────────────────────────────────────────────────────────
@@ -79,12 +90,34 @@ export class AnthropicModel implements ModelClient {
 
   async generateStream(req: ModelRequest, onText: (text: string) => void): Promise<ModelResponse> {
     const job: AiJob = req.job || (req.tier === 'smart' ? 'agent_smart' : 'agent_fast')
-    const model = await modelFor(job)
+    const t0 = Date.now()
+    const model = await modelForNow(job)
     const stream: any = (this.client as any).messages.stream(this.params(req, model))
-    stream.on('text', (delta: string) => { if (delta) onText(delta) })
+    let startedMs: number | null = null, textMs: number | null = null
+    stream.on('streamEvent', () => { startedMs ??= Date.now() - t0 })
+    stream.on('text', (delta: string) => { if (delta) { textMs ??= Date.now() - t0; onText(delta) } })
     const response: any = await stream.finalMessage()
-    await trackAi(job, req.companyId, response)
-    return this.parse(response, model)
+    inBackground(trackAi(job, req.companyId, response))
+    return {
+      ...this.parse(response, model),
+      timing: {
+        startedMs, textMs, cachedIn: Number(response.usage?.cache_read_input_tokens || 0),
+        thought: (response.content || []).some((b: any) => b.type === 'thinking' || b.type === 'redacted_thinking'),
+      },
+    }
+  }
+
+  async warm(req: ModelRequest): Promise<void> {
+    const job: AiJob = req.job || (req.tier === 'smart' ? 'agent_smart' : 'agent_fast')
+    try {
+      // max_tokens 0: the prompt is read and kept (up to its cache_control
+      // mark), and nothing is written back.
+      const response: any = await (this.client as any).messages.create(
+        { ...this.params({ ...req, systemLive: undefined, messages: [{ role: 'user', content: [{ type: 'text', text: 'warmup' }] }] }, await modelForNow(job)), max_tokens: 0 },
+        { maxRetries: 0, timeout: 10_000 },
+      )
+      await trackAi(job, req.companyId, response)
+    } catch (e: any) { console.warn('[ai] could not read the prompt ahead', e?.status || '', String(e?.message || e).slice(0, 200)) }
   }
 
   private params(req: ModelRequest, model: string) {
