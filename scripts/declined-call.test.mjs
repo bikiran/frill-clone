@@ -17,8 +17,24 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-only'
 process.env.NEXT_PUBLIC_SITE_URL = 'https://colvy.example.test'
 process.env.TWILIO_MASTER_ACCOUNT_SID = 'ACmaster'
 process.env.TWILIO_MASTER_AUTH_TOKEN = 'test-master-token'
-// The AI connects the caller in real time (the relay is never contacted here).
-process.env.VOICE_RELAY_URL = 'wss://relay.example.test/ws'
+// A stand-in for the real-time voice server, on this machine: it takes
+// WebSockets at /relay, answers 404 anywhere else, and never answers at /hang.
+const http = await import('node:http')
+const nodeCrypto = await import('node:crypto')
+let sockets = 0, goodbyes = 0
+const relay = http.createServer((q, r) => { if (q.url !== '/hang') { r.writeHead(404); r.end('Application not found') } })
+relay.on('upgrade', (q, socket) => {
+  socket.on('error', () => {})
+  if (q.url === '/hang') return
+  if (!q.url.startsWith('/relay')) { socket.end('HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n'); return }
+  sockets++
+  const key = nodeCrypto.createHash('sha1').update(q.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`)
+  socket.on('data', d => { if (d[0] === 0x88) goodbyes++ })
+})
+await new Promise(r => relay.listen(0, '127.0.0.1', r))
+const RELAY = `ws://127.0.0.1:${relay.address().port}`
+process.env.VOICE_RELAY_URL = `${RELAY}/relay`
 process.env.VOICE_RELAY_SECRET = 'test-relay-secret'
 delete process.env.TWILIO_WEBHOOK_VERIFY
 
@@ -340,6 +356,65 @@ console.log('The settings')
   ok(s.onDecline === true && (await get()).onDecline === true && tables.agent_policies[0].limits.on_decline === true, 'switched on and kept', s.error)
   await save({ greeting: 'Hi from {business}, this is the AI assistant.' })
   ok((await get()).onDecline === true, 'another change leaves it on')
+}
+
+console.log('The real-time voice server')
+{
+  const use = u => { process.env.VOICE_RELAY_URL = u }
+  const handOver = async () => { world(); await decline(); const t0 = Date.now(); const x = await ended({ DialCallStatus: 'canceled' }); return { x, ms: Date.now() - t0 } }
+  const turnByTurn = x => /<Gather/.test(x) && !/<ConversationRelay/.test(x)
+  const quiet = console.error; const logged = []; console.error = (...a) => logged.push(a.join(' '))
+
+  use(`${RELAY}/relay?a`); sockets = goodbyes = 0
+  let r = await handOver()
+  ok(/<ConversationRelay/.test(r.x) && row().routing_state.phone_agent.realtime === true, 'answering: the caller is connected in real time', r.x.slice(0, 200))
+  ok(!/voice server/.test(row().cause), 'and nothing is said about it in Call Diagnostics', row().cause)
+  await new Promise(res => setTimeout(res, 50))
+  ok(sockets === 1 && goodbyes === 1, 'the check opens one connection and closes it properly', { sockets, goodbyes })
+  await handOver()
+  ok(sockets === 1, 'calls close together share the check', sockets)
+
+  use(`${RELAY}/gone?b`); r = await handOver()
+  ok(turnByTurn(r.x), 'switched off at the host (it answers “not found”): the AI takes the call turn by turn', r.x.slice(0, 200))
+  ok(row().routing_state.phone_agent.realtime === false && row().routing_state.phone_agent.contextReady === true, 'with what it needs to know already read', row().routing_state.phone_agent)
+  ok(/turn by turn, the real-time voice server isn’t answering/.test(row().cause) && /declined by Sam Test/.test(row().cause), 'Call Diagnostics says why, and who declined', row().cause)
+  ok(logged.some(l => /voice server isn’t answering/.test(l)), 'and it’s in the server’s log')
+
+  const free = await new Promise(res => { const s = http.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)) }) })
+  use(`ws://127.0.0.1:${free}/relay`); r = await handOver()
+  ok(turnByTurn(r.x), 'nothing there at all: turn by turn')
+  use(`${RELAY}/hang`); r = await handOver()
+  ok(turnByTurn(r.x) && r.ms < 4000, 'no answer: turn by turn, without keeping the caller waiting', r.ms)
+  use('not an address'); r = await handOver()
+  ok(turnByTurn(r.x), 'a mistyped address: turn by turn')
+  use(`${RELAY}/relay?c`); r = await handOver()
+  ok(/<ConversationRelay/.test(r.x), 'back in real time by itself once the server answers')
+
+  const card = async () => (await inRequest(() => settingsRoute.GET(new NextRequest(`https://colvy.example.test/api/phone-agent?companyId=${CO}`, { headers: { authorization: 'Bearer sam-token' } })))).json()
+  world(); let c = await card(); ok(c.realtime === true && c.realtimeUp === true, 'the settings card knows it’s answering', c)
+  use(`${RELAY}/gone?d`); c = await card(); ok(c.realtime === true && c.realtimeUp === false, 'and when it isn’t', c)
+  use(`${RELAY}/relay?e`)
+  console.error = quiet
+}
+
+console.log('A call that never reached the voice server')
+{
+  const statusRoute = await import('../app/api/twilio/voice/status/route.ts')
+  const over = async () => {
+    const url = 'https://colvy.example.test/api/twilio/voice/status'
+    const fd = new URLSearchParams({ AccountSid: 'ACmaster', CallSid: 'CAparent', CallStatus: 'no-answer' })
+    const signed = new FormData(); fd.forEach((v, k) => signed.append(k, v))
+    await inRequest(() => statusRoute.POST(new NextRequest(url, { method: 'POST', body: fd.toString(), headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-twilio-signature': sign('test-master-token', url, signed) } })))
+  }
+  world(); await decline(); await ended({ DialCallStatus: 'canceled' })
+  ok(row().status === 'completed', 'handed over in real time')
+  await over()
+  ok(row().status === 'missed' && /wasn’t connected to the AI/.test(row().cause), 'the call ends without the AI ever hearing of it: a missed call, not “Answered by AI”', { s: row().status, c: row().cause })
+
+  world(); await decline(); await ended({ DialCallStatus: 'canceled' })
+  row().routing_state.phone_agent.contextReady = true   // the voice server said "start"
+  await over()
+  ok(row().status === 'completed', 'one that did reach it is left to the voice server to report, as before', row().status)
 }
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed')

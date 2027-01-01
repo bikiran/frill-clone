@@ -51,7 +51,8 @@ async function menuAbandoned(db: any, call: { id: string; company_id: string; co
 // turn-by-turn AI call whose caller hung up on the greeting gives no other
 // sign (Twilio doesn't post the <Gather> action on a hang-up), so that's where
 // it becomes a missed call, as ringing out would have been. Real-time AI
-// calls are decided by the relay's "closed".
+// calls are decided by the relay's "closed", except one that never reached the
+// relay (Twilio couldn't connect it): that's decided here too.
 export async function POST(req: NextRequest) {
   try {
     const form = await req.formData()
@@ -108,8 +109,11 @@ export async function POST(req: NextRequest) {
         .eq('twilio_call_sid', callSid).eq('direction', 'inbound').limit(1).maybeSingle()
       if (call && !(await twilioSignedFor(req, form, db, call.company_id))) return new NextResponse('Forbidden', { status: 403 })
       const state: PhoneCallState | null = call?.routing_state?.phone_agent || null
-      if (call && state && !state.realtime && callerNeverSpoke(state) && setupOf(state).reason !== 'test') {
-        missedIfCallerSilent(db, call, 'caller hung up without saying anything')
+      // A real-time call the voice server never told us about: the caller was
+      // never connected to the AI.
+      const neverConnected = !!state?.realtime && !state.contextReady
+      if (call && state && (!state.realtime || neverConnected) && callerNeverSpoke(state) && setupOf(state).reason !== 'test') {
+        missedIfCallerSilent(db, call, neverConnected ? 'the caller wasn’t connected to the AI' : 'caller hung up without saying anything')
       } else if (call && call.status === 'menu') {
         // The caller hung up in the phone menu without choosing anything:
         // nobody took the call, so it's a missed call, once (claimed by moving
