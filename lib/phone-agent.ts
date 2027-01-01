@@ -19,7 +19,7 @@ import { buildContext } from '@/lib/agent/memory'
 import { localNow, prettyDate, prettyTime, loadBusinessHours, hoursOutlook, type BusinessHours } from '@/lib/business-hours'
 import { notifyCompany, pushInboundMessage } from '@/lib/notify'
 import type { ActionContext, ActionDef } from '@/lib/agent/types'
-import { createHmac, timingSafeEqual } from 'crypto'
+import { createHash, createHmac, timingSafeEqual } from 'crypto'
 import { after } from 'next/server'
 import { resolveAutomatedSmsSender, textOptOut } from '@/lib/sms-consent'
 import { internalHeaders } from '@/lib/internal-call'
@@ -256,6 +256,7 @@ export type PhoneCallState = {
   messageAbout?: string    // what the message taken this call was about
   knownProducts?: string[] // some of what the business sells, to work out misheard names
   textsSent?: number       // texts sent to the caller this call (capped)
+  n?: number               // which of the caller's turns this was saved by (real-time calls), so an older one can't overwrite it
   bookingLinks?: number    // of those, booking links (the Command Centre counts them)
   setup?: PhoneCallSetup   // why the AI answered, its skills and rules (missing on older calls: the test-stage defaults)
 }
@@ -507,6 +508,19 @@ export function compactLookup(tool: string, data: any): any {
   return data
 }
 
+/**
+ * While the greeting plays: have the AI read this call's instructions and
+ * tools, so its first reply doesn't wait for that. The same words as
+ * phoneTurn sends, or it's no use. Runs alongside; never holds anything up.
+ */
+export function readAhead(args: { companyId: string; companyName: string; from: string; callerName: string | null; state: PhoneCallState }): void {
+  const model = getModelClient()
+  if (!model.warm) return
+  const { stable } = systemPrompt(args.state, { ...args, timezone: args.state.timezone })
+  const { tools } = phoneToolSpecs(setupOf(args.state))
+  inBackground(() => model.warm!({ tier: 'fast', job: 'phone_agent', companyId: args.companyId, system: stable, messages: [], tools }))
+}
+
 // ms: how long until the caller heard the first words of the reply.
 export type TurnResult = { say: string; end: boolean; tookMessage: boolean; ms: number; tools: string[] }
 
@@ -531,6 +545,8 @@ export async function phoneTurn(db: any, args: {
   to?: string | null
   /** Real-time calls: speak the reply as it's written, instead of all at the end. */
   onText?: (text: string) => void
+  /** Told before a tool that does something (takes a message, sends a text) runs, and after each round of tools: what the call knows has changed. */
+  onTools?: (when: 'acting' | 'done') => void
 }): Promise<TurnResult> {
   const started = Date.now()
   const deadline = started + (args.deadlineMs ?? 9000)
@@ -593,6 +609,8 @@ export async function phoneTurn(db: any, args: {
     const r = args.onText && model.generateStream
       ? await model.generateStream(req, t => { streamed = true; if (gap) { args.onText!(' '); gap = false } speak(t) })
       : await model.generate(req)
+    // Where the wait went, in the server's log (never what was said).
+    if (r.timing) console.log(`[phone agent] ${JSON.stringify({ round, model: r.model, ...r.timing, tools: r.toolCalls.map(c => c.name) })}`)
     messages.push({ role: 'assistant', content: r.content })
     if (r.text) { spoken.push(r.text); speak(r.text, streamed) }
     if (!r.toolCalls.length) return result(false)
@@ -606,6 +624,7 @@ export async function phoneTurn(db: any, args: {
     let goodbye: string | null = null
     let tookNow = false
     const doneNow: string[] = []   // texts/messages that succeeded this round, which Colvy confirms itself
+    if (r.toolCalls.some(c => c.name === 'take_message' || c.name.startsWith('text_'))) args.onTools?.('acting')
     for (const call of r.toolCalls) {
       used.push(call.name)
       if (!allowed.includes(call.name)) { results.push({ type: 'tool_result', id: call.id, content: 'Unknown tool.', isError: true }); continue }
@@ -682,6 +701,7 @@ export async function phoneTurn(db: any, args: {
         results.push({ type: 'tool_result', id: call.id, content: `Lookup failed: ${e?.message || e}`, isError: true })
       }
     }
+    args.onTools?.('done')
     if (goodbye) return result(true, goodbye)
     // Only messages taken / texts sent this round, all done: confirm them
     // ourselves rather than asking the AI to write the confirmation, which
@@ -870,6 +890,20 @@ export function transcriptText(state: PhoneCallState): string {
 // Why the AI took the call, as the transcript and the call log say it.
 const REASON_NOTE: Record<AnswerReason, string> = { test: 'test', after_hours: 'out of hours', no_answer: 'nobody answered', always: 'answers every call', declined: 'a team member declined' }
 
+/** What was done on a call stays done: carried into `state` from another save of the same call. */
+export function keepDone(state: PhoneCallState, other: PhoneCallState | null): void {
+  if (!other) return
+  if (other.messageTaken && !state.messageTaken) { state.messageTaken = true; state.messageAbout = other.messageAbout }
+  if (other.textsSent) state.textsSent = Math.max(state.textsSent || 0, other.textsSent)
+  if (other.bookingLinks) state.bookingLinks = Math.max(state.bookingLinks || 0, other.bookingLinks)
+}
+
+/** The id of a call's transcript note: always the same for the same call. */
+export function noteIdOf(callId: string): string {
+  const h = createHash('sha256').update(`colvy ai call note:${callId}`).digest('hex')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`
+}
+
 /**
  * Save the call as it stands: the state on the call row, and the transcript as
  * one internal note in the caller's conversation (created the first time,
@@ -894,11 +928,15 @@ export async function saveCallState(db: any, call: { id: string; company_id: str
       if (state.transcriptMessageId) {
         await db.from('messages').update({ content, metadata }).eq('id', state.transcriptMessageId)
       } else {
-        const { data: m } = await db.from('messages').insert({
-          conversation_id: call.conversation_id, company_id: call.company_id, sender_type: 'agent', sender_name: 'AI phone agent',
+        // One note per call, whatever happens: its id comes from the call's, so
+        // two saves at once (a reply cut off, and the next one) can't make two.
+        const id = noteIdOf(call.id)
+        const { data: m, error } = await db.from('messages').insert({
+          id, conversation_id: call.conversation_id, company_id: call.company_id, sender_type: 'agent', sender_name: 'AI phone agent',
           content, is_internal: true, metadata,
         }).select('id').maybeSingle()
-        state.transcriptMessageId = m?.id || null
+        if (error?.code === '23505') await db.from('messages').update({ content, metadata }).eq('id', id)
+        state.transcriptMessageId = m?.id || (error?.code === '23505' ? id : null)
       }
     } catch (e: any) { console.error('[phone agent] transcript save failed', e?.message || e) }
   }
@@ -929,13 +967,23 @@ export function callerNeverSpoke(state: PhoneCallState): boolean {
  * The caller's first words have come in. Noted on the call row at once,
  * alongside working out the reply (so it adds no wait), so that a hang-up
  * before the reply is saved isn't taken for a caller who never said a word.
- * Await it before the turn's own save, so it can't land after that.
+ * Await it before the turn's own save, so it can't land after that. With
+ * `held` (the call came from the voice server's memo, not the database), it
+ * goes onto the row as it is now.
  */
-export function noteCallerSpoke(db: Db, call: { id: string; routing_state: Record<string, unknown> | null }, state: PhoneCallState): Promise<void> {
+export function noteCallerSpoke(db: Db, call: { id: string; routing_state: Record<string, unknown> | null }, state: PhoneCallState, held = false): Promise<void> {
   if (!callerNeverSpoke(state)) return Promise.resolve()
   state.callerSpoke = true
-  const routing_state = { ...(call.routing_state || {}), phone_agent: JSON.parse(JSON.stringify(state)) }
-  const p = Promise.resolve(db.from('calls').update({ routing_state }).eq('id', call.id)).then(() => {}, () => {})
+  const mine = { ...(call.routing_state || {}), phone_agent: JSON.parse(JSON.stringify(state)) }
+  const note = async () => {
+    let routing_state: Record<string, unknown> = mine
+    if (held) {
+      const { data } = await db.from('calls').select('routing_state').eq('id', call.id).maybeSingle()
+      if (data?.routing_state?.phone_agent) routing_state = { ...data.routing_state, phone_agent: { ...data.routing_state.phone_agent, callerSpoke: true } }
+    }
+    await db.from('calls').update({ routing_state }).eq('id', call.id)
+  }
+  const p = note().catch(() => {})
   try { after(() => p) } catch { /* outside a request: it simply runs */ }
   return p
 }
@@ -1067,7 +1115,7 @@ export function relayListening(stt: PhoneStt, hints: string[]): string {
     // Flux decides when the caller has finished (eotThreshold, lower = sooner);
     // speechTimeout caps the silence it waits. Its English model is asked for
     // in the default code; the voice stays Australian.
-    return `transcriptionProvider="Deepgram" speechModel="flux" transcriptionLanguage="en-US" eotThreshold="0.7" speechTimeout="2000" ignoreBackchannel="true"${h}`
+    return `transcriptionProvider="Deepgram" speechModel="flux" transcriptionLanguage="en-US" eotThreshold="0.7" speechTimeout="1500" ignoreBackchannel="true"${h}`
   }
   if (stt === 'deepgram-nova3') return `transcriptionProvider="Deepgram" speechModel="nova-3-general"${h}`
   return `transcriptionProvider="Google" speechModel="telephony"`

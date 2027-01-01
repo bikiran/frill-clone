@@ -152,12 +152,12 @@ export function rankProducts(products: PrextyProduct[], query: string, limit = 8
  * Which stores stock is answered for: Prexty's outlets, matched to the
  * business's Colvy locations (lib/prexty-outlets). Null with fewer than two.
  */
-export async function prextyStoreIndex(db: any, companyId: string, rows: PrextyRow[]): Promise<StoreIndex | null> {
+export async function prextyStoreIndex(db: any, companyId: string, rows: PrextyRow[], reading?: ReturnType<typeof outletRouting>): Promise<StoreIndex | null> {
   try {
     const seen = new Map<string, string>()
     for (const r of rows) for (const o of r.inventory?.outlets || []) if (o?.outlet_id) seen.set(String(o.outlet_id), String(o.name || `Outlet ${o.outlet_id}`))
     if (seen.size < 2) return null
-    const routing = await outletRouting(db, companyId)
+    const routing = await (reading || outletRouting(db, companyId))
     const mapping = Array.from(seen.entries()).map(([id, name]) => ({
       external_location_id: id, location_name: name,
       outlet_id: locationForOutlet(name, routing.locations, routing.map) || locationForOutlet(id, routing.locations, routing.map),
@@ -191,13 +191,18 @@ function sumStores(list: (StoreStock[] | null)[]): StoreStock[] | null {
  * store. Null when Prexty couldn't be asked: the caller falls back.
  */
 export async function prextyCheckStock(db: any, ctx: StockCtx, integ: PrextyIntegration, query: string, opts: { asked?: string | null; money: (n: any) => string; fetcher?: typeof fetch }): Promise<any | null> {
+  // The stores, and which one this customer is with, are read while Prexty is
+  // asked: someone may be waiting on the phone for the answer.
+  const reading = outletRouting(db, ctx.companyId)
+  const theirStore = contextOutletId(db, ctx.companyId, ctx).catch(() => null)
+  reading.catch(() => {})
   const rows = await searchPrexty(integ, query, opts.fetcher)
   if (!rows) return null
   const top = rankProducts(groupProducts(rows), query, 8)
   if (!top.length) return { products: [] }
   const price = (r: PrextyRow) => { const n = rowPrice(r); return n == null ? null : opts.money(n) }
   const status = (inStock: boolean) => (inStock ? 'instock' : 'outofstock')
-  const index = await prextyStoreIndex(db, ctx.companyId, rows)
+  const index = await prextyStoreIndex(db, ctx.companyId, rows, reading)
   const byProduct: Record<string, StoreStock[] | null> = {}
   const byOption: Record<string, StoreStock[] | null> = {}
   const products = top.map(p => {
@@ -216,7 +221,7 @@ export async function prextyCheckStock(db: any, ctx: StockCtx, integ: PrextyInte
       options: p.options.slice(0, 15).map(o => ({ productId: optionKey(o), option: optionName(o) || o.name, stockStatus: status(rowInStock(o)), stockQty: rowQty(o), price: price(o) })),
     }
   })
-  return withStoreStock({ products }, { byProduct, byOption }, { index, asked: opts.asked, contextOutletId: await contextOutletId(db, ctx.companyId, ctx).catch(() => null) })
+  return withStoreStock({ products }, { byProduct, byOption }, { index, asked: opts.asked, contextOutletId: await theirStore })
 }
 
 // ── The store pickers (/api/orders/products?prefer=prexty) ──────────────────

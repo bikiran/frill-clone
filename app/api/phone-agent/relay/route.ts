@@ -1,10 +1,20 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest, NextResponse, after } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
-import { phoneTurn, saveCallState, relaySecretOk, loadPhoneContext, aiCallMissed, missedIfCallerSilent, noteCallerSpoke, callerNeverSpoke, setupOf, TROUBLE_SAY, type PhoneCallState } from '@/lib/phone-agent'
+import { phoneTurn, saveCallState, relaySecretOk, loadPhoneContext, aiCallMissed, missedIfCallerSilent, noteCallerSpoke, callerNeverSpoke, setupOf, readAhead, keepDone, TROUBLE_SAY, type PhoneCallState } from '@/lib/phone-agent'
+import { sealCall, openCall } from '@/lib/phone-memo'
 import { refreshPhoneCatalog } from '@/lib/phone-catalog'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
+
+function markHeard(state: PhoneCallState, words: unknown) {
+  const heard = String(words || '').trim()
+  const last = state.turns[state.turns.length - 1]
+  if (last?.who === 'agent') last.text = heard ? `${heard} —` : '(interrupted)'
+}
+
+const CALL_COLS = 'id, company_id, conversation_id, contact_id, from_number, to_number, caller_name, answered_at, routing_state'
+type CallRow = { id: string; company_id: string; conversation_id: string | null; contact_id: string | null; from_number: string; to_number: string | null; caller_name: string | null; answered_at: string | null; routing_state: any }
 
 function admin() {
   return createClient(
@@ -20,17 +30,27 @@ function admin() {
 //                the greeting plays (and wakes this function up)
 //   prompt     — the caller said something; streams the reply back as
 //                newline-separated JSON: {"t":"text","text":…}… then
-//                {"t":"done","end":bool,"voicemail"?:true}
+//                {"t":"last"} as soon as the reply's words are finished (so the
+//                last of them are spoken without waiting for the save), then,
+//                once the call is saved, {"t":"done","end":bool,"voicemail"?:true}
 //   interrupt  — the caller talked over the reply; records what they heard
 //   closed     — the call ended; final save (a caller who never said a word
 //                is a missed call, as ringing out would have been: decided a
 //                few seconds on, in case the call is going to voicemail)
+//
+// start and prompt's "done" also give back `memo`: the call as it now stands,
+// sealed (lib/phone-memo). The voice server sends it with the caller's next
+// words, which are then answered without reading the call back from the
+// database first. {"t":"memo"} lines mid-reply do the same for a reply that's
+// then cut off, so a message taken or text sent in it isn't repeated (null
+// while that's being done: if it's cut off right then, the database is read).
 export async function POST(req: NextRequest) {
   if (!relaySecretOk(req.headers.get('x-relay-secret'))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   const body = await req.json().catch(() => ({}))
   const { event, callRowId, companyId } = body || {}
   const db = admin()
-  const { data: call } = await db.from('calls').select('id, company_id, conversation_id, contact_id, from_number, to_number, caller_name, answered_at, routing_state').eq('id', String(callRowId || '')).maybeSingle()
+  const held = event === 'prompt' ? openCall<CallRow>(body.memo, { callRowId, companyId }) : null
+  const call: CallRow | null = held || (await db.from('calls').select(CALL_COLS).eq('id', String(callRowId || '')).maybeSingle()).data
   const state: PhoneCallState | null = call?.routing_state?.phone_agent || null
   if (!call || call.company_id !== companyId || !state) return NextResponse.json({ error: 'Unknown call' }, { status: 404 })
 
@@ -40,8 +60,10 @@ export async function POST(req: NextRequest) {
     // The product names (for hearing and finding them) refresh in the
     // background of the greeting when they're stale.
     const catalog = refreshPhoneCatalog(db, call.company_id)
+    let memo: string | null = null
     if (!state.contextReady) {
       await loadPhoneContext(db, state, loadArgs)
+      if (state.companyName != null) readAhead({ companyId: call.company_id, companyName: state.companyName, from: call.from_number, callerName: call.caller_name, state })
       // Merge into the row as it is now, in case the caller already spoke.
       const { data: fresh } = await db.from('calls').select('routing_state').eq('id', call.id).maybeSingle()
       const now: PhoneCallState | null = fresh?.routing_state?.phone_agent || null
@@ -51,19 +73,21 @@ export async function POST(req: NextRequest) {
           facts: [...(state.facts || []), ...(now.facts || []).filter(f => !(state.facts || []).some(g => g.tool === f.tool && g.asked === f.asked))],
           contextReady: true,
         }
-        await db.from('calls').update({ routing_state: { ...(fresh?.routing_state || {}), phone_agent: merged } }).eq('id', call.id)
+        const routing_state = { ...(fresh?.routing_state || {}), phone_agent: merged }
+        const { error } = await db.from('calls').update({ routing_state }).eq('id', call.id)
+        // Only before the caller has spoken: after that, a turn's own memo is newer.
+        if (!error && !merged.callerSpoke && !merged.turns.length) memo = sealCall({ ...call, routing_state })
       }
     }
-    await catalog
-    return NextResponse.json({ ok: true })
+    // The caller's first words may be moments away: the product names carry on alone.
+    after(() => catalog.catch(() => {}))
+    return NextResponse.json({ ok: true, memo })
   }
 
   if (event === 'interrupt') {
     // Keep what the caller actually heard, so the transcript and the AI's
     // memory of the call match reality.
-    const heard = String(body.heard || '').trim()
-    const last = state.turns[state.turns.length - 1]
-    if (last?.who === 'agent') last.text = heard ? `${heard} —` : '(interrupted)'
+    markHeard(state, body.heard)
     await saveCallState(db, call, state, false)
     return NextResponse.json({ ok: true })
   }
@@ -74,10 +98,24 @@ export async function POST(req: NextRequest) {
   }
   if (event !== 'prompt') return NextResponse.json({ error: 'Unknown event' }, { status: 400 })
 
+  // They talked over the last reply: keep what they actually heard of it (the
+  // interrupt event saves the same, but may still be on its way).
+  if (held && typeof body.heard === 'string') markHeard(state, body.heard)
+  // Replies they cut short, which the memo is from before: what they said, and
+  // as much of the answer as they heard.
+  if (held && Array.isArray(body.cut)) {
+    for (const c of body.cut.slice(-5)) {
+      if (!c?.said) continue
+      state.turns.push({ who: 'caller', text: String(c.said).slice(0, 2000) })
+      if (c.heard) state.turns.push({ who: 'agent', text: `${String(c.heard).slice(0, 2000)} —` })
+    }
+  }
+
   const said = String(body.said || '').trim()
+  const n = Number(body.n) || 0   // the caller's turns, counted by the voice server
   // Noted straight away, so a hang-up while this reply is worked out isn't
   // taken for a caller who never said a word.
-  const spoke = noteCallerSpoke(db, call, state)
+  const spoke = noteCallerSpoke(db, call, state, !!held)
   const base = (process.env.NEXT_PUBLIC_SITE_URL || new URL(req.url).origin).replace(/\/$/, '')
   // Normally loaded by "start" while the greeting played; if not, now.
   const [companyName] = await Promise.all([
@@ -96,12 +134,32 @@ export async function POST(req: NextRequest) {
           conversationId: call.conversation_id, contactId: call.contact_id,
           from: call.from_number, to: call.to_number, callerName: call.caller_name, state, said, deadlineMs: 12000,
           onText: text => send({ t: 'text', text }),
+          onTools: when => send({ t: 'memo', memo: when === 'acting' ? null : sealCall({ ...call, routing_state: { ...call.routing_state, phone_agent: state } }) }),
         })
+        send({ t: 'last' })
         state.turns.push({ who: 'caller', text: said })
         state.turns.push({ who: 'agent', text: r.say, ms: r.ms })
         await spoke
+        // The save goes onto the row as it is now: a held call may have changed
+        // since (marked missed, a routing note). If the caller cut this reply
+        // off and a later one is already saved, that one stands.
+        if (n) {
+          const { data: now } = await db.from('calls').select('answered_at, conversation_id, contact_id, routing_state').eq('id', call.id).maybeSingle()
+          const saved: PhoneCallState | null = now?.routing_state?.phone_agent || null
+          if (saved && (saved.n || 0) > n) {
+            const kept = { ...saved }
+            keepDone(kept, state)
+            if (JSON.stringify(kept) !== JSON.stringify(saved)) await db.from('calls').update({ routing_state: { ...now!.routing_state, phone_agent: kept } }).eq('id', call.id)
+            send({ t: 'done', end: r.end })
+            return
+          }
+          if (now) Object.assign(call, now)
+          keepDone(state, saved)
+          state.transcriptMessageId ||= saved?.transcriptMessageId
+          state.n = n
+        }
         await saveCallState(db, call, state, r.end)
-        send({ t: 'done', end: r.end })
+        send({ t: 'done', end: r.end, ...(r.end ? {} : { memo: sealCall(call) }) })
       } catch (e: any) {
         console.error('[phone agent relay] turn failed', e?.message || e)
         // Voicemail, unless the business has it switched off: then a goodbye,
@@ -118,8 +176,7 @@ export async function POST(req: NextRequest) {
         send({ t: 'text', text: voicemail ? 'Sorry, I’m having trouble on my end, so I’ll pass you to voicemail.' : TROUBLE_SAY })
         send({ t: 'done', end: true, ...(voicemail ? { voicemail: true } : {}) })
         if (!voicemail) await aiCallMissed(db, call, 'the AI had trouble and voicemail is off')
-      }
-      controller.close()
+      } finally { controller.close() }
     },
   })
   return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' } })

@@ -4,12 +4,27 @@ import http from 'node:http'
 import crypto from 'node:crypto'
 process.env.VOICE_RELAY_SECRET = 'test-secret'
 const colvyCalls = []
+let memos = false, turns = 0
+const saved = []
 const colvy = http.createServer((req, res) => {
   let body = ''
   req.on('data', c => body += c)
   req.on('end', async () => {
     const b = JSON.parse(body); colvyCalls.push({ ...b, secret: req.headers['x-relay-secret'] })
+    if (b.event === 'start' && memos) { res.end('{"ok":true,"memo":"start-memo"}'); return }
     if (b.event !== 'prompt') { res.end('{"ok":true}'); return }
+    if (/memo/i.test(b.said)) {
+      // A Colvy that finishes the words, saves for a while, then gives the call back.
+      const n = ++turns
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
+      res.write(JSON.stringify({ t: 'text', text: `Answer ${n}.` }) + '\n')
+      if (/acting/i.test(b.said)) { res.write(JSON.stringify({ t: 'memo', memo: null }) + '\n'); await new Promise(r => setTimeout(r, 300)); res.write(JSON.stringify({ t: 'memo', memo: `mid-${n}` }) + '\n') }
+      if (/long/i.test(b.said)) await new Promise(r => setTimeout(r, 1500))
+      res.write(JSON.stringify({ t: 'last' }) + '\n')
+      await new Promise(r => setTimeout(r, 400))
+      saved.push(n)
+      res.end(JSON.stringify({ t: 'done', end: false, memo: `memo-${n}` }) + '\n'); return
+    }
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
     if (/goodbye/i.test(b.said)) { res.write(JSON.stringify({ t: 'text', text: 'Thanks, bye!' }) + '\n'); res.end(JSON.stringify({ t: 'done', end: true }) + '\n'); return }
     if (/slow/i.test(b.said)) { res.write(JSON.stringify({ t: 'text', text: 'Let me check ' }) + '\n'); await new Promise(r => setTimeout(r, 1500)); res.end(JSON.stringify({ t: 'done', end: false }) + '\n'); return }
@@ -79,6 +94,60 @@ ok(colvyCalls.filter(x => x.event === 'prompt').length === before, 'partial spee
 // 6. Hang-up tells Colvy to save
 c2.ws.close(); await wait(150)
 ok(colvyCalls.some(x => x.event === 'closed'), 'call end reported to Colvy')
+
+// 6b. Colvy gives the call back after each reply; it goes with the caller's next words
+memos = true
+const say = (c, t) => c.ws.send(JSON.stringify({ type: 'prompt', voicePrompt: t, last: true }))
+const interrupt = (c, t) => c.ws.send(JSON.stringify({ type: 'interrupt', utteranceUntilInterrupt: t }))
+const since = (n, ev) => colvyCalls.slice(n).filter(x => x.event === ev)
+let n0 = colvyCalls.length
+const m = await open(pass_())
+await wait(100); say(m, 'memo one'); await wait(150)
+ok(since(n0, 'prompt')[0]?.memo === 'start-memo', 'the first words carry the memo from the start of the call')
+ok(m.got.filter(x => x.last === true).length === 1 && !saved.includes(turns), 'the reply is marked finished before Colvy has saved the call')
+await wait(500)
+ok(m.got.filter(x => x.last === true).length === 1, 'and only once')
+say(m, 'memo two'); await wait(600)
+ok(since(n0, 'prompt')[1]?.memo === `memo-${turns - 1}` && since(n0, 'prompt')[1].cut === undefined, 'the next words carry the newest memo')
+
+// Talking again while Colvy is still saving: the save is left to finish, then both go together
+say(m, 'memo three'); await wait(150)
+say(m, 'and another memo'); await wait(30); say(m, 'please'); await wait(700)
+const p4 = since(n0, 'prompt')[3]
+ok(saved.includes(turns - 1) && p4?.memo === `memo-${turns - 1}` && p4.said === 'and another memo please', `words said during a save wait for it and aren't lost (${JSON.stringify(p4)})`)
+await wait(300)
+
+// Talking over a finished reply: what they heard goes with their next words, and is saved after the turn
+say(m, 'memo five'); await wait(150); interrupt(m, 'Answ'); await wait(50)
+ok(since(n0, 'interrupt').length === 0, 'an interruption is saved after the reply it is about, not before')
+await wait(500)
+ok(since(n0, 'interrupt').length === 1 && since(n0, 'interrupt')[0].heard === 'Answ', 'and then it is')
+say(m, 'memo six'); await wait(700)
+ok(since(n0, 'prompt').at(-1).heard === 'Answ', 'what they heard goes with their next words')
+
+// Cut off twice while replies are still being written: nothing they said is lost
+const before6 = `memo-${turns}`
+say(m, 'long memo seven'); await wait(150); interrupt(m, 'Answer'); await wait(30)
+say(m, 'long memo eight'); await wait(100); interrupt(m, ''); say(m, 'memo nine'); await wait(200)
+const p9 = since(n0, 'prompt').at(-1)
+ok(p9.said === 'memo nine' && p9.memo === before6 && JSON.stringify(p9.cut) === JSON.stringify([{ said: 'long memo seven', heard: 'Answer' }, { said: 'long memo eight', heard: '' }]), `the next words bring everything since the last memo (${JSON.stringify(p9)})`)
+
+// Cut off during, or just after, something the AI did in the reply (took a message)
+await wait(500)
+say(m, 'long acting memo ten'); await wait(150); interrupt(m, 'Ans'); await wait(20); say(m, 'memo eleven'); await wait(150)
+const p11 = since(n0, 'prompt').at(-1)
+ok(p11.said === 'memo eleven' && !('memo' in p11) && !('cut' in p11), `cut off while it was being done: Colvy reads the call itself (${JSON.stringify(p11)})`)
+await wait(500)
+say(m, 'long acting memo twelve'); await wait(450); interrupt(m, 'Answer'); await wait(20); say(m, 'memo thirteen'); await wait(150)
+const p13 = since(n0, 'prompt').at(-1)
+ok(/^mid-/.test(p13.memo) && JSON.stringify(p13.cut) === JSON.stringify([{ said: 'long acting memo twelve', heard: 'Answer' }]), `cut off once it was done: the next words say so (${JSON.stringify(p13)})`)
+
+// Hanging up while Colvy saves: the end of the call is written after it
+m.ws.close(); await wait(50)
+ok(since(n0, 'closed').length === 0, 'hanging up waits for the last reply to be saved')
+await wait(500)
+ok(since(n0, 'closed').length === 1, 'then the end of the call is reported')
+memos = false
 
 // 7. Bad passes are refused: wrong secret, expired, missing
 for (const [label, p] of [['wrong secret', pass_(undefined, 'other')], ['expired', pass_(Math.floor(Date.now() / 1000) - 5)], ['missing', {}]]) {
